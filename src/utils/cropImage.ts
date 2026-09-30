@@ -28,7 +28,9 @@ function loadImage(imageSrc: string) {
     const image = new Image()
 
     image.addEventListener('load', () => resolve(image), { once: true })
-    image.addEventListener('error', reject, { once: true })
+    image.addEventListener('error', (event) => {
+      reject(new Error('Unable to decode image data.', { cause: event }))
+    }, { once: true })
     image.src = imageSrc
   })
 }
@@ -79,6 +81,10 @@ export async function createFadedImageDataUrl(
   opacity: number,
   outputSize: ImageOutputSize,
 ) {
+  if (!Number.isFinite(outputSize.width) || !Number.isFinite(outputSize.height) ||
+    outputSize.width < 1 || outputSize.height < 1) {
+    throw new Error('Invalid background image output dimensions.')
+  }
   const image = await loadImage(imageSrc)
   const canvas = document.createElement('canvas')
   const context = canvas.getContext('2d')
@@ -94,5 +100,9 @@ export async function createFadedImageDataUrl(
   context.globalAlpha = opacity
   context.drawImage(image, 0, 0, canvas.width, canvas.height)
 
-  return canvas.toDataURL('image/jpeg', 0.92)
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92)
+  if (dataUrl === 'data:,') {
+    throw new Error('Unable to encode background image: canvas size is unsupported.')
+  }
+  return dataUrl
 }

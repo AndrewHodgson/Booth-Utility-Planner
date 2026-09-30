@@ -15,82 +15,22 @@ import {
   type MarkerType,
   type UtilityMarker,
   type UtilityLine,
-  type BoothType,
-  type FlooringValue,
-  BOOTH_TYPES,
-  FLOORING_OPTIONS,
-  DEFAULT_FLOORING,
   clamp,
   isElectrical,
-  markerOptions,
   markerColors,
   formatFeet,
   getLineLabel,
   getLineStartCoords,
   getMarkerShapeNumber,
   collectLineSubtree,
-  migrateMarkerType,
   SNAP_FEET,
   getDefaultAmp,
-  getValidAmp,
 } from './lib/plannerUtils'
+import { defaultState, sanitizePlannerState, parseConfiguration, serializeConfiguration } from './lib/plannerConfig'
+import type { BoothDetails, PlannerState } from './lib/plannerConfig'
+export type { BoothDetails, PlannerState } from './lib/plannerConfig'
 import { exportPlannerPdf } from './pdf/exportPlannerPdf'
-
-// Map flooring values saved before the option list was renamed onto the current options.
-const LEGACY_FLOORING_MAP: Record<string, FlooringValue> = {
-  Carpeted: 'Flooring Ordered',
-  'Not Carpeted': 'No Flooring Ordered',
-  'Unknown / Not Provided': 'Unknown / Not Provided',
-}
-
-function sanitizeFlooring(value: unknown): FlooringValue {
-  if (FLOORING_OPTIONS.includes(value as FlooringValue)) {
-    return value as FlooringValue
-  }
-  if (typeof value === 'string' && LEGACY_FLOORING_MAP[value]) {
-    return LEGACY_FLOORING_MAP[value]
-  }
-  return DEFAULT_FLOORING
-}
-
-export type BoothDetails = {
-  name: string
-  companyName: string
-  email: string
-  phone: string
-  boothNumber: string
-  showName: string
-  showDate: string
-  showLocation: string
-  width: number
-  depth: number
-  boothType: BoothType
-  flooring: FlooringValue
-  sideLabels: {
-    front: string
-    back: string
-    left: string
-    right: string
-  }
-}
-
-export type PlannerState = {
-  booth: BoothDetails
-  markers: UtilityMarker[]
-  lines: UtilityLine[]
-  selectedTool: MarkerType
-  renderImage?: RenderImage
-  hasCompletedSetup: boolean
-}
-
-type RenderImage = {
-  dataUrl: string
-  fileName: string
-  opacity: number
-  width: number
-  height: number
-  wasCropped: boolean
-}
+import { getPdfExportErrorMessage } from './pdf/PdfExportError'
 
 export type RenderCropRequest = {
   fileName: string
@@ -105,7 +45,6 @@ export type RenderCropRequest = {
 }
 
 const STORAGE_KEY = 'sourceone-booth-utility-planner'
-const DEFAULT_TOOL: MarkerType = '120v'
 const MIN_ZOOM = 1
 const MAX_ZOOM = 3
 const ZOOM_STEP = 0.25
@@ -117,35 +56,6 @@ const ASPECT_RATIO_TOLERANCE = 0.01
 const MAX_RENDER_UPLOAD_BYTES = 5 * 1024 * 1024
 const DEFAULT_RENDER_OPACITY = 0.32
 const MAX_RENDER_OUTPUT_EDGE = 1800
-
-const defaultBooth: BoothDetails = {
-  name: '',
-  companyName: '',
-  email: '',
-  phone: '',
-  boothNumber: '',
-  showName: '',
-  showDate: '',
-  showLocation: '',
-  width: 20,
-  depth: 20,
-  boothType: 'Inline',
-  flooring: DEFAULT_FLOORING,
-  sideLabels: {
-    front: '',
-    back: '',
-    left: '',
-    right: '',
-  },
-}
-
-const defaultState: PlannerState = {
-  booth: defaultBooth,
-  markers: [],
-  lines: [],
-  selectedTool: DEFAULT_TOOL,
-  hasCompletedSetup: false,
-}
 
 function snapFeet(value: number) {
   return Math.round(value / SNAP_FEET) * SNAP_FEET
@@ -212,33 +122,6 @@ function getRenderOutputSize(booth: BoothDetails) {
   }
 }
 
-function sanitizeRenderImage(renderImage: unknown): RenderImage | undefined {
-  if (!renderImage || typeof renderImage !== 'object') {
-    return undefined
-  }
-
-  const candidate = renderImage as Partial<RenderImage>
-  if (
-    typeof candidate.dataUrl !== 'string' ||
-    !candidate.dataUrl.startsWith('data:image/') ||
-    typeof candidate.fileName !== 'string'
-  ) {
-    return undefined
-  }
-
-  const width = clamp(Number(candidate.width) || 1200, 1, 2400)
-  const height = clamp(Number(candidate.height) || 1200, 1, 2400)
-
-  return {
-    dataUrl: candidate.dataUrl,
-    fileName: candidate.fileName,
-    opacity: clamp(Number(candidate.opacity) || DEFAULT_RENDER_OPACITY, 0.05, 0.6),
-    width,
-    height,
-    wasCropped: Boolean(candidate.wasCropped),
-  }
-}
-
 function getMarkerLabel(type: MarkerType, markers: UtilityMarker[]) {
   if (type === 'wifi') {
     const count = markers.filter((marker) => marker.type === 'wifi').length + 1
@@ -279,75 +162,7 @@ function getGridMarkerDisplayLabel(type: MarkerType) {
 function readInitialState(): PlannerState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) {
-      return defaultState
-    }
-
-    const parsed = JSON.parse(raw) as Partial<PlannerState>
-    const markers = Array.isArray(parsed.markers)
-      ? parsed.markers
-          .map((marker) => {
-            const migratedType = migrateMarkerType(marker.type as string)
-            if (!migratedType) {
-              return null
-            }
-            return {
-              ...marker,
-              type: migratedType,
-              amps: getValidAmp(migratedType, marker.amps),
-              speed: migratedType === 'wifi' ? marker.speed || 'Standard' : undefined,
-              is24Hour: isElectrical(migratedType) ? Boolean(marker.is24Hour) : false,
-              hangingSignHeight: migratedType === 'hanging_sign' ? String(marker.hangingSignHeight || '') : undefined,
-              isRotating: migratedType === 'hanging_sign' ? Boolean(marker.isRotating) : false,
-              notes: marker.notes || '',
-            } as UtilityMarker
-          })
-          .filter((marker): marker is UtilityMarker => Boolean(marker))
-      : []
-    const markerIds = new Set(markers.map((marker) => marker.id))
-    const parsedLines: Array<Record<string, unknown>> = Array.isArray(parsed.lines) ? parsed.lines : []
-    const parsedLineIds = new Set(parsedLines.map((l) => l.id as string).filter(Boolean))
-    const lines: UtilityLine[] = parsedLines
-      .filter((line) => {
-        if (line.fromMarkerId) return markerIds.has(line.fromMarkerId as string)
-        if (line.fromLineId) return parsedLineIds.has(line.fromLineId as string)
-        return false
-      })
-      .map((line, index) => ({
-        id: (line.id as string) || crypto.randomUUID(),
-        ...(line.fromMarkerId
-          ? { fromMarkerId: line.fromMarkerId as string }
-          : { fromLineId: line.fromLineId as string }),
-        toX: clamp(Number(line.toX) || 0, 0, parsed.booth?.width || 20),
-        toY: clamp(Number(line.toY) || 0, 0, parsed.booth?.depth || 20),
-        label: (line.label as string) || `L${index + 1}`,
-        notes: (line.notes as string) || '',
-      }))
-    const parsedTool = parsed.selectedTool
-    const selectedTool: MarkerType = parsedTool && markerOptions.some((option) => option.type === parsedTool)
-      ? parsedTool
-      : DEFAULT_TOOL
-    return {
-      booth: {
-        ...defaultBooth,
-        ...parsed.booth,
-        sideLabels: {
-          ...defaultBooth.sideLabels,
-          ...parsed.booth?.sideLabels,
-        },
-        width: clamp(Number(parsed.booth?.width) || 20, 1, 100),
-        depth: clamp(Number(parsed.booth?.depth) || 20, 1, 100),
-        boothType: BOOTH_TYPES.includes(parsed.booth?.boothType as BoothType)
-          ? (parsed.booth?.boothType as BoothType)
-          : 'Inline',
-        flooring: sanitizeFlooring(parsed.booth?.flooring),
-      },
-      markers,
-      lines,
-      selectedTool,
-      renderImage: sanitizeRenderImage(parsed.renderImage),
-      hasCompletedSetup: Boolean(parsed.hasCompletedSetup),
-    }
+    return raw ? sanitizePlannerState(JSON.parse(raw)) : defaultState
   } catch {
     return defaultState
   }
@@ -361,6 +176,7 @@ function App() {
   const [exportStatus, setExportStatus] = useState('')
   const [uploadError, setUploadError] = useState('')
   const [saveError, setSaveError] = useState('')
+  const [configurationStatus, setConfigurationStatus] = useState<{ message: string; error: boolean } | null>(null)
   const [cropRequest, setCropRequest] = useState<RenderCropRequest | null>(null)
   const [stageSize, setStageSize] = useState({ width: 900, height: 680 })
   const [zoom, setZoom] = useState(1)
@@ -757,8 +573,62 @@ function App() {
     setCropRequest(null)
   }
 
+  function downloadConfiguration() {
+    try {
+      const blob = new Blob([serializeConfiguration(planner)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'booth-utility-planner-config.json'
+      document.body.appendChild(link)
+      try {
+        link.click()
+      } finally {
+        link.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+      setConfigurationStatus({ message: 'Configuration download started.', error: false })
+    } catch {
+      setConfigurationStatus({ message: 'Could not download the configuration. Please try again.', error: true })
+    }
+  }
+
+  async function uploadConfiguration(file: File | undefined) {
+    if (!file) return
+    try {
+      if (!/\.json$/i.test(file.name)) {
+        throw new Error('Please choose a JSON configuration file (.json).')
+      }
+      const restored = parseConfiguration(await file.text())
+      setPlanner(restored)
+      setSelectedMarkerId(null)
+      setSelectedLineId(null)
+      setDraggingId(null)
+      setDraggingLineEndId(null)
+      setLineStartMarkerId(null)
+      setLineStartLineId(null)
+      setAmpPromptMarkerId(null)
+      setPanStart(null)
+      setIsPanMode(false)
+      setIsPointerMode(false)
+      setIsLineMode(false)
+      setZoom(1)
+      setPanOffset({ x: 0, y: 0 })
+      setCropRequest(null)
+      setUploadError('')
+      setExportStatus('')
+      setConfigurationStatus({ message: 'Configuration uploaded successfully.', error: false })
+    } catch (error) {
+      setConfigurationStatus({
+        message: error instanceof Error ? error.message : 'Could not read this configuration. Please try again.',
+        error: true,
+      })
+    }
+  }
+
   function resetPlanner() {
     setPlanner(defaultState)
+    setConfigurationStatus(null)
     setSelectedMarkerId(null)
     setSelectedLineId(null)
     setDraggingId(null)
@@ -912,8 +782,8 @@ function App() {
       await exportPlannerPdf(planner)
       setExportStatus('PDF downloaded.')
     } catch (error) {
-      console.error(error)
-      setExportStatus('PDF export failed. Please try again.')
+      console.error('PDF export failed:', error)
+      setExportStatus(getPdfExportErrorMessage(error))
     }
   }
 
@@ -1184,6 +1054,9 @@ function App() {
           }))
         }
         onExport={handleExportPdf}
+        configurationStatus={configurationStatus}
+        onConfigurationUpload={uploadConfiguration}
+        onConfigurationDownload={downloadConfiguration}
         onReset={resetPlanner}
       />
 

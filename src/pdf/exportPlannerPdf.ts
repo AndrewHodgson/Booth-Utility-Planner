@@ -1,4 +1,6 @@
 import { jsPDF } from 'jspdf'
+import sourceOneLogoSvg from '../assets/SourceOne-Logo-RGB.svg?raw'
+import { PdfExportError } from './PdfExportError'
 import { createFadedImageDataUrl } from '../utils/cropImage'
 import {
   type MarkerType,
@@ -38,8 +40,6 @@ const PDF_TABLE_LINE_HEIGHT = 8
 const PDF_TABLE_BOTTOM_PADDING = 48
 const PDF_LOGO_MAX_WIDTH = 126
 const PDF_LOGO_MAX_HEIGHT = 38
-
-const sourceOneLogoPath = '/SourceOne-Logo-RGB.svg'
 
 // ---------------------------------------------------------------------------
 // Internal types
@@ -132,8 +132,7 @@ function fitPdfImage(
   }
 }
 
-async function svgAssetToPngDataUrl(path: string) {
-  const svg = await fetch(path).then((response) => response.text())
+async function svgAssetToPngDataUrl(svg: string) {
   const blob = new Blob([svg], { type: 'image/svg+xml' })
   const url = URL.createObjectURL(blob)
 
@@ -141,7 +140,7 @@ async function svgAssetToPngDataUrl(path: string) {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
       const nextImage = new Image()
       nextImage.onload = () => resolve(nextImage)
-      nextImage.onerror = reject
+      nextImage.onerror = (event) => reject(new Error('Unable to decode SourceOne logo SVG.', { cause: event }))
       nextImage.src = url
     })
     const canvas = document.createElement('canvas')
@@ -149,7 +148,7 @@ async function svgAssetToPngDataUrl(path: string) {
     canvas.height = Math.max(1, Math.round((image.height / image.width) * canvas.width))
     const context = canvas.getContext('2d')
     if (!context) {
-      return null
+      throw new Error('Unable to create SourceOne logo canvas context.')
     }
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
     return {
@@ -357,11 +356,20 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
   const lineLookup = planner.allLines ?? lines
 
   if (renderImage) {
-    const fadedImage = await createFadedImageDataUrl(renderImage.dataUrl, renderImage.opacity, {
-      width: renderImage.width,
-      height: renderImage.height,
-    })
-    doc.addImage(fadedImage, 'JPEG', grid.x, grid.y, grid.width, grid.height)
+    let fadedImage: string
+    try {
+      fadedImage = await createFadedImageDataUrl(renderImage.dataUrl, renderImage.opacity, {
+        width: renderImage.width,
+        height: renderImage.height,
+      })
+    } catch (error) {
+      throw new PdfExportError('booth-image', 'booth image decoding/rasterizing', error)
+    }
+    try {
+      doc.addImage(fadedImage, 'JPEG', grid.x, grid.y, grid.width, grid.height)
+    } catch (error) {
+      throw new PdfExportError('booth-image', 'booth image insertion into jsPDF', error)
+    }
   }
 
   doc.setDrawColor(185, 185, 185)
@@ -735,7 +743,11 @@ function drawPdfPageHeader(
       PDF_LOGO_MAX_WIDTH,
       PDF_LOGO_MAX_HEIGHT,
     )
-    doc.addImage(logoImage.dataUrl, 'PNG', PDF_MARGIN, 24, logoSize.width, logoSize.height)
+    try {
+      doc.addImage(logoImage.dataUrl, 'PNG', PDF_MARGIN, 24, logoSize.width, logoSize.height)
+    } catch (error) {
+      throw new PdfExportError('logo', 'SourceOne logo insertion into jsPDF', error)
+    }
   }
 
   doc.setTextColor(17, 24, 39)
@@ -890,7 +902,13 @@ export async function exportPlannerPdf(planner: PlannerState) {
   }
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'letter' })
-  const logoImage = await svgAssetToPngDataUrl(sourceOneLogoPath)
+  // Bundle the SVG so PDF export also works when hosted below the site root.
+  let logoImage: Awaited<ReturnType<typeof svgAssetToPngDataUrl>>
+  try {
+    logoImage = await svgAssetToPngDataUrl(sourceOneLogoSvg)
+  } catch (error) {
+    throw new PdfExportError('logo', 'SourceOne logo decoding/rasterizing', error)
+  }
 
   for (const [index, category] of categories.entries()) {
     if (index > 0) {

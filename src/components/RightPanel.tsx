@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Download, RotateCcw, Trash2, Upload } from 'lucide-react'
 import {
   type MarkerType,
@@ -46,6 +47,9 @@ export function RightPanel({
   onRenderOpacityChange,
   onExport,
   onReset,
+  configurationStatus,
+  onConfigurationUpload,
+  onConfigurationDownload,
 }: {
   planner: PlannerState
   selectedMarker?: UtilityMarker
@@ -67,7 +71,11 @@ export function RightPanel({
   onRenderOpacityChange: (opacity: number) => void
   onExport: () => void
   onReset: () => void
+  configurationStatus: { message: string; error: boolean } | null
+  onConfigurationUpload: (file: File | undefined) => void
+  onConfigurationDownload: () => void
 }) {
+  const configurationInputRef = useRef<HTMLInputElement>(null)
   const booth = planner.booth
 
   function setBoothField(field: keyof BoothDetails, value: string | number) {
@@ -439,6 +447,30 @@ export function RightPanel({
       <footer className="panel-footer">
         <p>Progress saves automatically in this browser.</p>
         {saveError && <p className="upload-error" role="alert">{saveError}</p>}
+        <input
+          ref={configurationInputRef}
+          type="file"
+          accept=".json,application/json"
+          aria-label="Configuration file"
+          hidden
+          onChange={(event) => {
+            onConfigurationUpload(event.target.files?.[0])
+            event.target.value = ''
+          }}
+        />
+        <button type="button" className="secondary-button full-width" onClick={() => configurationInputRef.current?.click()}>
+          <Upload size={16} />
+          Upload Configuration
+        </button>
+        <button type="button" className="secondary-button full-width" onClick={onConfigurationDownload}>
+          <Download size={16} />
+          Download Configuration
+        </button>
+        {configurationStatus && (
+          <p className={configurationStatus.error ? 'upload-error' : 'panel-note'} role={configurationStatus.error ? 'alert' : 'status'}>
+            {configurationStatus.message}
+          </p>
+        )}
         <button type="button" className="reset-button" onClick={onReset}>
           <RotateCcw size={14} />
           Reset planner

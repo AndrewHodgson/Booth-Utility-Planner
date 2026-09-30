@@ -1,0 +1,90 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { jsPDF } from 'jspdf'
+import { defaultState, type PlannerState } from '../lib/plannerConfig'
+import { createFadedImageDataUrl } from '../utils/cropImage'
+import { exportPlannerPdf } from './exportPlannerPdf'
+import { getPdfExportErrorMessage, PdfExportError } from './PdfExportError'
+
+vi.mock('../utils/cropImage', () => ({ createFadedImageDataUrl: vi.fn() }))
+vi.mock('jspdf', async (importOriginal) => {
+  const original = await importOriginal<typeof import('jspdf')>()
+  return {
+    jsPDF: vi.fn(function () {
+      const doc = new original.jsPDF({ unit: 'pt', format: 'letter' })
+      vi.spyOn(doc, 'addImage').mockReturnValue(doc)
+      vi.spyOn(doc, 'save').mockReturnValue(doc)
+      return doc
+    }),
+  }
+})
+
+const planner: PlannerState = {
+  ...defaultState,
+  markers: [
+    { id: 'power', type: '120v' as const, x: 5, y: 5, label: 'E1', amps: '10A' },
+    { id: 'wifi', type: 'wifi' as const, x: 8, y: 8, label: 'W1' },
+  ],
+}
+const renderImage = {
+  dataUrl: 'data:image/png;base64,test', fileName: 'booth.png',
+  width: 1800, height: 1800, opacity: 0.32, wasCropped: false,
+}
+
+beforeEach(() => {
+  vi.stubGlobal('Image', class {
+    width = 912
+    height = 207
+    onload = () => {}
+    set src(_value: string) { this.onload() }
+  })
+  vi.stubGlobal('document', {
+    createElement: () => ({
+      getContext: () => ({ drawImage: vi.fn() }),
+      toDataURL: () => 'data:image/png;base64,logo',
+    }),
+  })
+  vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Network must not be used for the PDF logo') }))
+  vi.mocked(createFadedImageDataUrl).mockResolvedValue('data:image/jpeg;base64,booth')
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+describe('PDF export', () => {
+  it.each([undefined, renderImage])('preserves category pages and saves with image %s', async (image) => {
+    await exportPlannerPdf({ ...planner, renderImage: image })
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    expect(doc.getNumberOfPages()).toBe(2)
+    expect(doc.save).toHaveBeenCalledWith('booth-utility-plan.pdf')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(doc.addImage).toHaveBeenCalledTimes(image ? 4 : 2)
+  })
+
+  it('reports booth image processing failures with the underlying cause', async () => {
+    const cause = new Error('Unable to decode image data.')
+    vi.mocked(createFadedImageDataUrl).mockRejectedValueOnce(cause)
+    const error = await exportPlannerPdf({ ...planner, renderImage }).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(PdfExportError)
+    expect(error).toHaveProperty('cause', cause)
+    expect(getPdfExportErrorMessage(error)).toContain('Please remove and re-upload the booth image.')
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    expect(doc.save).not.toHaveBeenCalled()
+  })
+
+  it('identifies logo decoding failures separately', async () => {
+    vi.stubGlobal('Image', class {
+      onerror: (event: Event) => void = () => {}
+      set src(_value: string) { this.onerror(new Event('error')) }
+    })
+    const error = await exportPlannerPdf(planner).catch((error: unknown) => error)
+    expect(error).toHaveProperty('cause.message', 'Unable to decode SourceOne logo SVG.')
+    expect(getPdfExportErrorMessage(error)).toContain('SourceOne logo could not be processed')
+  })
+
+  it('keeps unexpected error details out of the user-facing message', () => {
+    expect(getPdfExportErrorMessage(new Error('internal technical details')))
+      .toBe('PDF export failed. Please try again.')
+  })
+})

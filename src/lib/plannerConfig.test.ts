@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest'
+import { defaultState, parseConfiguration, sanitizePlannerState, serializeConfiguration } from './plannerConfig'
+import { markerOptions } from './plannerUtils'
+
+function completePlan() {
+  return sanitizePlannerState({
+    booth: {
+      name: 'Alex', companyName: 'Exhibitor', email: 'alex@example.com', phone: '555-0100',
+      boothNumber: '123', showName: 'Expo', showDate: '2026-09-29', showLocation: 'Chicago',
+      width: 30, depth: 20, boothType: 'Island', flooring: 'Flooring Ordered',
+      sideLabels: { front: '100', back: '200', left: '300', right: '400' },
+    },
+    markers: markerOptions.map(({ type }, index) => ({
+      id: `m${index}`, type, label: `Item ${index}`, x: index + 0.5, y: index + 1,
+      amps: '60A', speed: 'High Speed', is24Hour: true,
+      hangingSignHeight: '18 ft', isRotating: true, notes: `Notes for ${type}`,
+    })),
+    lines: [
+      { id: 'cord2', fromLineId: 'cord1', toX: 12, toY: 9, label: 'Chained cord', notes: 'Under flooring' },
+      { id: 'cord1', fromMarkerId: 'm0', toX: 8.5, toY: 4, label: 'Main cord', notes: 'To counter' },
+    ],
+    selectedTool: 'hanging_sign', hasCompletedSetup: true,
+    renderImage: { dataUrl: 'data:image/png;base64,aGVsbG8=', fileName: 'booth.png', width: 1800, height: 1200, opacity: 0.45, wasCropped: true },
+  })
+}
+
+describe('planner configurations', () => {
+  it('round trips every persisted field, including all item details, chained cords and image', () => {
+    const planner = completePlan()
+    const before = structuredClone(planner)
+    const json = serializeConfiguration(planner)
+    expect(JSON.parse(json)).toMatchObject({ version: 1, app: 'booth-utility-planner' })
+    const restored = parseConfiguration(json)
+    expect(restored).toEqual(planner)
+    expect(planner).toEqual(before)
+    // The exact same sanitizer runs after autosave and browser refresh.
+    expect(sanitizePlannerState(JSON.parse(JSON.stringify(restored)))).toEqual(planner)
+  })
+
+  it.each(['not json', '{', ''])('rejects invalid JSON: %j', (input) => {
+    expect(() => parseConfiguration(input)).toThrow('not valid JSON')
+  })
+
+  it.each([null, [], {}, { app: 'other', planner: {} }, { app: 'booth-utility-planner' },
+    { app: 'booth-utility-planner', planner: null }, { app: 'booth-utility-planner', planner: [] }])(
+    'rejects invalid envelopes: %j', (input) => {
+      expect(() => parseConfiguration(JSON.stringify(input))).toThrow('not a valid Booth Utility Planner')
+    },
+  )
+
+  it('rejects unsupported versions without guessing their schema', () => {
+    expect(() => parseConfiguration(JSON.stringify({ app: 'booth-utility-planner', version: 2, planner: {} }))).toThrow('version is not supported')
+  })
+
+  it('defaults missing fields and migrates older plans without requiring a version', () => {
+    expect(parseConfiguration('{"app":"booth-utility-planner","planner":{}}')).toEqual(defaultState)
+    const migrated = parseConfiguration(JSON.stringify({ app: 'booth-utility-planner', planner: {
+      booth: { flooring: 'Carpeted', sideLabels: { front: 'Aisle' } },
+      markers: [{ id: 'legacy', type: 'main_drop', x: 1, y: 2 }, { id: 'custom', type: 'custom_marker' }],
+    } }))
+    expect(migrated.booth.flooring).toBe('Flooring Ordered')
+    expect(migrated.booth.sideLabels).toEqual({ front: 'Aisle', back: '', left: '', right: '' })
+    expect(migrated.markers[0]).toMatchObject({ type: '120v', amps: '10A', notes: '', is24Hour: false })
+    expect(migrated.markers[1].type).toBe('custom_drop')
+  })
+
+  it('sanitizes malformed nested data and clamps locations to safe booth dimensions', () => {
+    const restored = sanitizePlannerState({
+      booth: { name: {}, width: 500, depth: -4, sideLabels: { front: {} }, flooring: '__proto__' },
+      markers: [null, [], 'oops', { type: 'invalid' }, { id: 'm', type: 'wifi', x: 500, y: -2, notes: {}, speed: {} }, { id: 'm', type: '120v' }],
+      lines: [null, { id: 'l', fromMarkerId: 'm', toX: 400, toY: 900, notes: {} }],
+      selectedTool: {}, renderImage: { dataUrl: 'https://example.com/image.png' },
+    })
+    expect(restored.booth).toMatchObject({ name: '', width: 100, depth: 1, flooring: 'Choose Flooring', sideLabels: { front: '' } })
+    expect(restored.markers).toHaveLength(1)
+    expect(restored.markers[0]).toMatchObject({ x: 100, y: 0, notes: '', speed: 'Standard' })
+    expect(restored.lines[0]).toMatchObject({ toX: 100, toY: 1, notes: '' })
+    expect(restored.renderImage).toBeUndefined()
+    expect(restored.selectedTool).toBe('120v')
+  })
+
+  it('removes dangling cord subtrees, cycles and duplicate IDs', () => {
+    const planner = completePlan()
+    const restored = sanitizePlannerState({ ...planner, lines: [...planner.lines,
+      { id: 'missing', fromMarkerId: 'missing-marker' },
+      { id: 'child', fromLineId: 'missing' },
+      { id: 'cycle1', fromLineId: 'cycle2' }, { id: 'cycle2', fromLineId: 'cycle1' },
+      { id: 'self', fromLineId: 'self' }, { id: 'cord1', fromMarkerId: 'm0' },
+    ] })
+    expect(restored.lines).toEqual(planner.lines)
+  })
+})
