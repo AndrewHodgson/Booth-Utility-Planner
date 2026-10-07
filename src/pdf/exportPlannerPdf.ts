@@ -13,6 +13,8 @@ import {
   formatFeet,
   formatAmps,
   getLineLabel,
+  getCordType,
+  getCordName,
   lineLocation,
   getLineStartCoords,
   lineLengthFt,
@@ -400,7 +402,8 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
       x: grid.x + (line.toX / booth.width) * grid.width,
       y: grid.y + ((booth.depth - line.toY) / booth.depth) * grid.height,
     }
-    doc.setDrawColor(33, 70, 112)
+    const cordColor = hexToRgb(getCordType(line) === 'ethernet' ? markerColors.wifi : '#214670')
+    doc.setDrawColor(...cordColor)
     doc.setLineWidth(1.4)
     doc.line(start.x, start.y, end.x, end.y)
 
@@ -411,12 +414,12 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
       const midY = (start.y + end.y) / 2
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(5.5)
-      doc.setTextColor(33, 70, 112)
+      doc.setTextColor(...cordColor)
       doc.text(`${formatFeet(len)}ft`, midX, midY - 3, { align: 'center' })
     }
 
     // Endpoint circle + label
-    doc.setFillColor(33, 70, 112)
+    doc.setFillColor(...cordColor)
     doc.circle(end.x, end.y, 3.5, 'F')
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(5)
@@ -498,7 +501,7 @@ function drawLegend(
   markers: UtilityMarker[],
   x: number,
   y: number,
-  options: { includeLines?: boolean } = {},
+  options: { includeLines?: boolean; ethernet?: boolean } = {},
 ) {
   const presentTypes = markerOptions.filter((option) =>
     markers.some((marker) => marker.type === option.type),
@@ -526,8 +529,8 @@ function drawLegend(
     ...(options.includeLines
       ? [{
           key: 'line',
-          label: 'Extension Cord',
-          color: '#214670',
+          label: options.ethernet ? 'Ethernet Cord' : 'Extension Cord',
+          color: options.ethernet ? markerColors.wifi : '#214670',
           kind: 'line' as const,
         }]
       : []),
@@ -640,15 +643,16 @@ function drawDropTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
   return drawPdfTable(doc, columns, rows, startY)
 }
 
-function drawLineTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
+function drawLineTable(doc: jsPDF, planner: PdfPlannerView, startY: number, includeLength = false) {
   const markerLookup = planner.allMarkers ?? planner.markers
   const lineLookup = planner.allLines ?? planner.lines
   const columns = [
     { label: 'ID', width: 44 },
     { label: 'Connected To', width: 86 },
-    { label: 'Connected Type', width: 122 },
+    { label: 'Connected Type', width: includeLength ? 98 : 122 },
+    ...(includeLength ? [{ label: 'Length', width: 48 }] : []),
     { label: 'End Location', width: 154 },
-    { label: 'Notes', width: 134 },
+    { label: 'Notes', width: includeLength ? 110 : 134 },
   ]
   const rows = planner.lines.map((line, index) => {
     let connectedId = '-'
@@ -665,13 +669,15 @@ function drawLineTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
     } else if (line.fromLineId) {
       const fromLine = lineLookup.find((l) => l.id === line.fromLineId)
       const fromLineIndex = lineLookup.findIndex((l) => l.id === line.fromLineId)
-      connectedId = fromLine ? `Extension Cord ${getLineLabel(fromLine, fromLineIndex)} endpoint` : '-'
-      connectedType = 'Extension Cord endpoint'
+      connectedId = fromLine ? `${getCordName(fromLine)} ${getLineLabel(fromLine, fromLineIndex)} endpoint` : '-'
+      connectedType = fromLine ? `${getCordName(fromLine)} endpoint` : '-'
     }
+    const length = lineLengthFt(line, markerLookup, lineLookup)
     return [
       getLineLabel(line, index),
       connectedId,
       connectedType,
+      ...(includeLength ? [length === null ? '-' : `${formatFeet(length)} ft`] : []),
       lineLocation(line),
       line.notes?.trim() || '-',
     ]
@@ -682,12 +688,14 @@ function drawLineTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
 function drawWifiTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
   const columns = [
     { label: 'ID', width: 32 },
-    { label: 'Location', width: 168 },
-    { label: 'Speed', width: 110 },
-    { label: 'Notes', width: 230 },
+    { label: 'Internet Type', width: 80 },
+    { label: 'Location', width: 148 },
+    { label: 'Speed', width: 90 },
+    { label: 'Notes', width: 190 },
   ]
   const rows = planner.markers.map((marker) => [
     getPdfMarkerId(planner.markers, marker),
+    marker.internetType || 'WiFi',
     markerLocation(marker),
     marker.speed || '-',
     marker.notes?.trim() || '-',
@@ -826,24 +834,44 @@ function drawMarkerDetails(
   }
 }
 
+function drawInternetDetails(doc: jsPDF, planner: PdfPlannerView, startY: number) {
+  let y = startY
+  if (planner.markers.length > 0) {
+    y = drawMarkerDetails('Internet Details', drawWifiTable)(doc, planner, y)
+  }
+  if (planner.lines.length > 0) {
+    y += planner.markers.length > 0 ? 12 : 0
+    if (y > doc.internal.pageSize.getHeight() - 72) {
+      doc.addPage()
+      y = PDF_MARGIN
+    }
+    drawPdfSectionTitle(doc, 'Ethernet Cord Details', y)
+    y = drawLineTable(doc, planner, y + 8, true)
+  }
+  return y
+}
+
 function getPdfCategories(planner: PlannerState): PdfCategory[] {
   const electricalMarkers = planner.markers.filter((marker) => isElectrical(marker.type))
   const wifiMarkers = planner.markers.filter((marker) => marker.type === 'wifi')
   const hangingSignMarkers = planner.markers.filter((marker) => marker.type === 'hanging_sign')
   const customMarkers = planner.markers.filter((marker) => marker.type === 'custom_drop')
+  const extensionLines = planner.lines.filter((line) => getCordType(line) === 'extension')
+  const ethernetLines = planner.lines.filter((line) => getCordType(line) === 'ethernet')
   const categories: PdfCategory[] = [
     {
       title: 'Electrical + Extension Cords',
       markers: electricalMarkers,
-      lines: planner.lines,
-      includeLineLegend: planner.lines.length > 0,
+      lines: extensionLines,
+      includeLineLegend: extensionLines.length > 0,
       drawDetails: drawElectricalDetails,
     },
     {
-      title: 'WiFi',
+      title: 'Internet',
       markers: wifiMarkers,
-      lines: [],
-      drawDetails: drawMarkerDetails('WiFi Details', drawWifiTable),
+      lines: ethernetLines,
+      includeLineLegend: ethernetLines.length > 0,
+      drawDetails: drawInternetDetails,
     },
     {
       title: 'Hanging Sign',
@@ -886,6 +914,7 @@ async function drawPdfCategoryPage(
   let y = grid.y + grid.height + 36
   y = drawLegend(doc, category.markers, PDF_MARGIN, y, {
     includeLines: category.includeLineLegend,
+    ethernet: category.title === 'Internet',
   })
   y += 8
   category.drawDetails(doc, pagePlanner, y)

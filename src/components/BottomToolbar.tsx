@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import { Hand, Maximize2, MousePointer2, ZoomIn, ZoomOut } from 'lucide-react'
-import { type MarkerType, markerOptions, markerColors } from '../lib/plannerUtils'
+import { type MarkerType, type CordType, markerOptions, markerColors } from '../lib/plannerUtils'
 import { MarkerTypeIcon } from './MarkerTypeIcon'
 
 // Minimum zoom level — must match MIN_ZOOM in App.tsx.
@@ -43,7 +43,7 @@ function getToolbarLabelLines(type: MarkerType) {
     case 'custom_drop':
       return ['Custom', 'Marker']
     case 'wifi':
-      return ['WiFi']
+      return ['Internet']
   }
 }
 
@@ -53,6 +53,7 @@ export function BottomToolbar({
   isPanMode,
   isPointerMode,
   isLineMode,
+  cordType,
   onSelectTool,
   onSelectLineTool,
   onZoomIn,
@@ -66,8 +67,9 @@ export function BottomToolbar({
   isPanMode: boolean
   isPointerMode: boolean
   isLineMode: boolean
+  cordType: CordType
   onSelectTool: (tool: MarkerType) => void
-  onSelectLineTool: () => void
+  onSelectLineTool: (type: CordType) => void
   onZoomIn: () => void
   onZoomOut: () => void
   onZoomReset: () => void
@@ -174,10 +176,10 @@ export function BottomToolbar({
           {markerToolsBeforeLine.map(renderMarkerTool)}
           <button
             type="button"
-            className={`toolbar-button toolbar-tool-button tool-line ${isLineMode ? 'is-active' : ''}`}
+            className={`toolbar-button toolbar-tool-button tool-line ${isLineMode && cordType === 'extension' ? 'is-active' : ''}`}
             title="Extension Cord"
             aria-label="Extension Cord"
-            onClick={onSelectLineTool}
+            onClick={() => onSelectLineTool('extension')}
           >
             <LineToolIcon size={17} />
             <span className="toolbar-label-stack">
@@ -190,7 +192,22 @@ export function BottomToolbar({
       <div className="toolbar-group toolbar-group-separated">
         <span className="toolbar-group-label">Additional Utilities</span>
         <div className="toolbar-group-controls">
-          {markerToolsAfterLine.map(renderMarkerTool)}
+          {markerToolsAfterLine.map((option) => option.type === 'wifi' ? (
+            <span key={option.type} style={{ display: 'contents' }}>
+              {renderMarkerTool(option)}
+              <button
+                type="button"
+                className={`toolbar-button toolbar-tool-button tool-ethernet ${isLineMode && cordType === 'ethernet' ? 'is-active' : ''}`}
+                style={{ '--active-color': markerColors.wifi } as CSSProperties}
+                title="Ethernet Cord"
+                aria-label="Ethernet Cord"
+                onClick={() => onSelectLineTool('ethernet')}
+              >
+                <LineToolIcon size={17} />
+                <span className="toolbar-label-stack"><span>Ethernet</span><span>Cord</span></span>
+              </button>
+            </span>
+          ) : renderMarkerTool(option))}
         </div>
       </div>
     </nav>

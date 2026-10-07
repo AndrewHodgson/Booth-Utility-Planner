@@ -1,7 +1,7 @@
 import {
   type MarkerType, type UtilityMarker, type UtilityLine, type BoothType, type FlooringValue,
   BOOTH_TYPES, FLOORING_OPTIONS, DEFAULT_FLOORING, clamp, isElectrical,
-  markerOptions, migrateMarkerType, getValidAmp,
+  markerOptions, migrateMarkerType, getValidAmp, getCordType, canStartCordFromMarker,
 } from './plannerUtils'
 
 const DEFAULT_TOOL: MarkerType = '120v'
@@ -158,6 +158,7 @@ export function sanitizePlannerState(value: unknown): PlannerState {
       x: clamp(Number(marker.x) || 0, 0, booth.width),
       y: clamp(Number(marker.y) || 0, 0, booth.depth),
       amps: getValidAmp(type, marker.amps),
+      internetType: type === 'wifi' ? (marker.internetType === 'Hardline' ? 'Hardline' : 'WiFi') : undefined,
       speed: type === 'wifi' ? text(marker.speed, 'Standard') || 'Standard' : undefined,
       is24Hour: isElectrical(type) ? Boolean(marker.is24Hour) : false,
       hangingSignHeight: type === 'hanging_sign'
@@ -176,6 +177,7 @@ export function sanitizePlannerState(value: unknown): PlannerState {
     lineIds.add(id)
     candidates.push({
       id,
+      ...(line.cordType === 'ethernet' || line.cordType === 'extension' ? { cordType: line.cordType } : {}),
       ...(line.fromMarkerId ? { fromMarkerId: text(line.fromMarkerId) } : { fromLineId: text(line.fromLineId) }),
       toX: clamp(Number(line.toX) || 0, 0, booth.width),
       toY: clamp(Number(line.toY) || 0, 0, booth.depth),
@@ -184,14 +186,16 @@ export function sanitizePlannerState(value: unknown): PlannerState {
   }
   // Accept only cords whose ancestry reaches a restored marker. This removes
   // dangling references and cycles while preserving original order and IDs.
+  // Untyped legacy Extension Cords retain their original roots; new Ethernet
+  // must reach Internet, and chained cords must have the same cord type.
   const connected = new Set<string>()
   let added: boolean
   do {
     added = false
     for (const line of candidates) {
       if (!connected.has(line.id) && (line.fromMarkerId
-        ? markerIds.has(line.fromMarkerId)
-        : connected.has(line.fromLineId || ''))) {
+        ? markers.some((marker) => marker.id === line.fromMarkerId && (getCordType(line) === 'extension' || canStartCordFromMarker('ethernet', marker.type)))
+        : connected.has(line.fromLineId || '') && candidates.some((source) => source.id === line.fromLineId && getCordType(source) === getCordType(line)))) {
         connected.add(line.id)
         added = true
       }

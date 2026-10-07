@@ -88,3 +88,29 @@ describe('PDF export', () => {
       .toBe('PDF export failed. Please try again.')
   })
 })
+
+
+it('exports Ethernet only on Internet pages with type, speed, notes, and length', async () => {
+  await exportPlannerPdf({
+    ...planner,
+    markers: planner.markers.map((marker) => marker.type === 'wifi' ? { ...marker, internetType: 'Hardline', speed: 'High Speed', notes: 'Internet desk' } : marker),
+    lines: [
+      { id: 'power-cord', fromMarkerId: 'power', toX: 8, toY: 9, label: 'Power only' },
+      { id: 'network', cordType: 'ethernet', fromMarkerId: 'wifi', toX: 11, toY: 12, label: 'Network only', notes: 'Blue cable' },
+      { id: 'chain', cordType: 'ethernet', fromLineId: 'network', toX: 14, toY: 16, label: 'Network child' },
+    ],
+  })
+  const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+  const pages = doc.internal.pages as unknown as string[][]
+  const electrical = pages[1].join('\n')
+  const internet = pages[2].join('\n')
+  expect(doc.getNumberOfPages()).toBe(2)
+  expect(electrical).toContain('Power only')
+  expect(electrical).not.toContain('Network only')
+  expect(electrical).not.toContain('Ethernet Cord')
+  for (const text of ['Internet Details', 'Internet Type', 'Hardline', 'High Speed', 'Internet desk', 'Ethernet Cord Details', 'Length', '5 ft', 'Blue cable', 'Network only', 'Network child']) {
+    expect(internet).toContain(text)
+  }
+  expect(internet).not.toContain('Power only')
+  expect(internet).not.toContain('Extension Cord')
+})

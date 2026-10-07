@@ -13,6 +13,9 @@ import {
 import './App.css'
 import {
   type MarkerType,
+  type CordType,
+  getCordType,
+  canStartCordFromMarker,
   type UtilityMarker,
   type UtilityLine,
   clamp,
@@ -151,7 +154,7 @@ function getGridMarkerDisplayLabel(type: MarkerType) {
     case '480v_three_phase':
       return '480 V 3P'
     case 'wifi':
-      return 'WiFi'
+      return 'Internet'
     case 'hanging_sign':
       return 'Hanging'
     case 'custom_drop':
@@ -183,6 +186,7 @@ function App() {
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 })
   const [isPanMode, setIsPanMode] = useState(false)
   const [isPointerMode, setIsPointerMode] = useState(false)
+  const [cordType, setCordType] = useState<CordType>('extension')
   const [isLineMode, setIsLineMode] = useState(false)
   const [lineStartMarkerId, setLineStartMarkerId] = useState<string | null>(null)
   const [lineStartLineId, setLineStartLineId] = useState<string | null>(null)
@@ -415,6 +419,7 @@ function App() {
       x: coords.x,
       y: coords.y,
       amps: getDefaultAmp(planner.selectedTool),
+      internetType: planner.selectedTool === 'wifi' ? 'WiFi' : undefined,
       speed: planner.selectedTool === 'wifi' ? 'Standard' : undefined,
       is24Hour: false,
       hangingSignHeight: planner.selectedTool === 'hanging_sign' ? '' : undefined,
@@ -433,12 +438,22 @@ function App() {
     if (!lineStartMarkerId && !lineStartLineId) {
       return
     }
+    const sourceMarker = planner.markers.find((marker) => marker.id === lineStartMarkerId)
+    const sourceLine = planner.lines.find((line) => line.id === lineStartLineId)
+    if (lineStartMarkerId
+      ? !sourceMarker || !canStartCordFromMarker(cordType, sourceMarker.type)
+      : !sourceLine || getCordType(sourceLine) !== cordType) {
+      setLineStartMarkerId(null)
+      setLineStartLineId(null)
+      return
+    }
     const coords = getGridCoords(clientX, clientY)
     if (!coords) {
       return
     }
     const nextLine: UtilityLine = {
       id: crypto.randomUUID(),
+      cordType,
       ...(lineStartMarkerId ? { fromMarkerId: lineStartMarkerId } : { fromLineId: lineStartLineId! }),
       toX: coords.x,
       toY: coords.y,
@@ -677,7 +692,8 @@ function App() {
     setPlanner((current) => ({ ...current, selectedTool }))
   }
 
-  function selectLineTool() {
+  function selectLineTool(type: CordType = 'extension') {
+    setCordType(type)
     setDraggingId(null)
     setDraggingLineEndId(null)
     setIsPanMode(false)
@@ -773,7 +789,7 @@ function App() {
 
   async function handleExportPdf() {
     if (planner.markers.length === 0 && planner.lines.length === 0) {
-      window.alert('Add at least one utility marker or extension cord before exporting.')
+      window.alert('Add at least one utility marker or cord before exporting.')
       return
     }
 
@@ -843,6 +859,7 @@ function App() {
                 setSelectedLineId(lineId)
                 setSelectedMarkerId(null)
                 setLineStartMarkerId(null)
+                setLineStartLineId(null)
                 setAmpPromptMarkerId(null)
                 setOpenPanelSectionId('selected-item')
               }}
@@ -894,6 +911,8 @@ function App() {
                       return
                     }
                     if (isLineMode) {
+                      if (!canStartCordFromMarker(cordType, marker.type)) return
+                      setLineStartLineId(null)
                       setLineStartMarkerId(marker.id)
                       setSelectedMarkerId(marker.id)
                       setSelectedLineId(null)
@@ -933,8 +952,10 @@ function App() {
             {isLineMode && (
               <div className="line-start-hint" aria-live="polite">
                 {lineStartMarkerId || lineStartLineId
-                  ? 'Click a grid point to finish the extension cord.'
-                  : 'Click a drop or extension cord endpoint to start the extension cord.'}
+                  ? `Click a grid point to finish the ${cordType === 'ethernet' ? 'Ethernet Cord' : 'extension cord'}.`
+                  : cordType === 'ethernet'
+                    ? 'Click an Internet marker or Ethernet Cord endpoint to start the Ethernet Cord.'
+                    : 'Click a power drop or extension cord endpoint to start the extension cord.'}
               </div>
             )}
             {planner.lines.map((line, index) => {
@@ -965,12 +986,13 @@ function App() {
                   <button
                     type="button"
                     className={`line-endpoint-chip ${selectedLineId === line.id ? 'is-selected' : ''} ${isThisLineStart ? 'is-line-start' : ''}`}
-                    style={{ left: `${endLeftPct}%`, top: `${endTopPct}%` }}
+                    style={{ left: `${endLeftPct}%`, top: `${endTopPct}%`, ...(getCordType(line) === 'ethernet' ? { background: markerColors.wifi } : {}) }}
                     title={getLineLabel(line, index)}
                     onPointerDown={(event) => {
                       event.stopPropagation()
                       if (isPanMode) return
                       if (isLineMode) {
+                        if (getCordType(line) !== cordType) return
                         if (!lineStartMarkerId && !lineStartLineId) {
                           setLineStartLineId(line.id)
                           setLineStartMarkerId(null)
@@ -1018,6 +1040,7 @@ function App() {
           isPointerMode={isPointerMode}
           isLineMode={isLineMode}
           onSelectTool={selectTool}
+          cordType={cordType}
           onSelectLineTool={selectLineTool}
           onZoomIn={() => setZoomLevel(zoom + ZOOM_STEP)}
           onZoomOut={() => setZoomLevel(zoom - ZOOM_STEP)}

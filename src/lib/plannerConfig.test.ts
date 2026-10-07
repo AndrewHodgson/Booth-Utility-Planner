@@ -90,3 +90,46 @@ describe('planner configurations', () => {
     expect(restored.lines).toEqual(planner.lines)
   })
 })
+
+
+describe('Internet and Ethernet persistence', () => {
+  it('defaults legacy WiFi markers and preserves legacy Extension Cords', () => {
+    const restored = sanitizePlannerState({
+      markers: [{ id: 'internet', type: 'wifi', speed: 'High Speed', notes: 'Legacy' }, { id: 'power', type: '120v' }],
+      lines: [{ id: 'legacy', fromMarkerId: 'power', toX: 3, toY: 4 }],
+    })
+    expect(restored.markers[0]).toMatchObject({ type: 'wifi', internetType: 'WiFi', speed: 'High Speed', notes: 'Legacy' })
+    expect(restored.lines).toHaveLength(1)
+    expect(restored.lines[0].cordType).toBeUndefined()
+  })
+
+  it('round trips Hardline markers and Ethernet chains through configuration and autosave', () => {
+    const restored = sanitizePlannerState({
+      markers: [{ id: 'internet', type: 'wifi', internetType: 'Hardline', speed: 'Custom', notes: 'Desk' }],
+      lines: [
+        { id: 'child', cordType: 'ethernet', fromLineId: 'root', toX: 6, toY: 8, notes: 'Chained' },
+        { id: 'root', cordType: 'ethernet', fromMarkerId: 'internet', toX: 3, toY: 4, label: 'Network' },
+      ],
+    })
+    expect(restored.lines).toHaveLength(2)
+    expect(restored.markers[0].internetType).toBe('Hardline')
+    expect(parseConfiguration(serializeConfiguration(restored))).toEqual(restored)
+    expect(sanitizePlannerState(JSON.parse(JSON.stringify(restored)))).toEqual(restored)
+  })
+
+  it('rejects Ethernet rooted at power and mixed cord chains without discarding legacy cords', () => {
+    const restored = sanitizePlannerState({
+      markers: [{ id: 'internet', type: 'wifi', internetType: 'invalid' }, { id: 'power', type: '120v' }],
+      lines: [
+        { id: 'power-cord', fromMarkerId: 'power' },
+        { id: 'bad', cordType: 'ethernet', fromMarkerId: 'power' },
+        { id: 'bad-child', cordType: 'ethernet', fromLineId: 'bad' },
+        { id: 'mixed', cordType: 'ethernet', fromLineId: 'power-cord' },
+        { id: 'network', cordType: 'ethernet', fromMarkerId: 'internet' },
+        { id: 'mixed-extension', fromLineId: 'network' },
+      ],
+    })
+    expect(restored.markers[0].internetType).toBe('WiFi')
+    expect(restored.lines.map((line) => line.id)).toEqual(['power-cord', 'network'])
+  })
+})

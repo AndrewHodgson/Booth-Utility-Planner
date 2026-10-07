@@ -8,6 +8,7 @@ import {
   formatAmps,
   getEdgeDistances,
   getLineStartCoords,
+  getCordType,
   getAmpOptions,
   getValidAmp,
 } from '../lib/plannerUtils'
@@ -190,7 +191,7 @@ export function UtilityLineLayer({
                 onSelectLine(line.id)
               }}
             />
-            <line className="utility-line-path" x1={x1} y1={y1} x2={x2} y2={y2} />
+            <line style={getCordType(line) === 'ethernet' ? { stroke: markerColors.wifi } : undefined} className="utility-line-path" x1={x1} y1={y1} x2={x2} y2={y2} />
           </g>
         )
       })}

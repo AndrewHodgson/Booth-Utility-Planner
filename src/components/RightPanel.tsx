@@ -17,6 +17,10 @@ import {
   getValidAmp,
   getAmpOptions,
   getLineLabel,
+  getCordName,
+  getCordType,
+  canStartCordFromMarker,
+  lineLengthFt,
   lineLocation,
   isElectrical,
 } from '../lib/plannerUtils'
@@ -120,6 +124,7 @@ export function RightPanel({
             Add an extension cord if needed by clicking a power drop first, then clicking the extension cord endpoint on
             the grid.
           </li>
+          <li>For Internet, choose WiFi or Hardline under Selected Item. Use Ethernet Cord to connect an Internet marker to a grid endpoint.</li>
           <li>Optional: Upload a top-down booth layout using Booth Image Upload.</li>
           <li>
             Export your layout as a PDF and email it to{' '}
@@ -225,6 +230,7 @@ export function RightPanel({
                     onMarkerChange(selectedMarker.id, {
                       type,
                       amps: getValidAmp(type, selectedMarker.amps),
+                      internetType: type === 'wifi' ? selectedMarker.internetType || 'WiFi' : undefined,
                       speed: type === 'wifi' ? selectedMarker.speed || 'Standard' : undefined,
                       is24Hour: isElectrical(type) ? selectedMarker.is24Hour : false,
                       hangingSignHeight: type === 'hanging_sign' ? selectedMarker.hangingSignHeight || '' : undefined,
@@ -236,7 +242,9 @@ export function RightPanel({
                   {markerOptions
                     .filter((option) => option.type !== 'hanging_sign' && option.type !== 'custom_drop')
                     .map((option) => (
-                      <option key={option.type} value={option.type}>
+                      <option key={option.type} value={option.type} disabled={planner.lines.some((line) =>
+                        line.fromMarkerId === selectedMarker.id && !canStartCordFromMarker(getCordType(line), option.type)
+                      )}>
                         {option.label}
                       </option>
                     ))}
@@ -280,18 +288,32 @@ export function RightPanel({
               </>
             )}
             {selectedMarker.type === 'wifi' && (
-              <label className="field-group">
-                <span className="field-label">Speed</span>
-                <select
-                  value={selectedMarker.speed || 'Standard'}
-                  onChange={(event) => onMarkerChange(selectedMarker.id, { speed: event.target.value })}
-                >
-                  <option>Basic</option>
-                  <option>Standard</option>
-                  <option>High Speed</option>
-                  <option>Custom</option>
-                </select>
-              </label>
+              <>
+                <label className="field-group">
+                  <span className="field-label">Internet Type</span>
+                  <select
+                    value={selectedMarker.internetType || 'WiFi'}
+                    onChange={(event) => onMarkerChange(selectedMarker.id, {
+                      internetType: event.target.value as UtilityMarker['internetType'],
+                    })}
+                  >
+                    <option>WiFi</option>
+                    <option>Hardline</option>
+                  </select>
+                </label>
+                <label className="field-group">
+                  <span className="field-label">Speed</span>
+                  <select
+                    value={selectedMarker.speed || 'Standard'}
+                    onChange={(event) => onMarkerChange(selectedMarker.id, { speed: event.target.value })}
+                  >
+                    <option>Basic</option>
+                    <option>Standard</option>
+                    <option>High Speed</option>
+                    <option>Custom</option>
+                  </select>
+                </label>
+              </>
             )}
             {selectedMarker.type === 'hanging_sign' && (
               <>
@@ -326,7 +348,7 @@ export function RightPanel({
         ) : selectedLine ? (
           <div className="selected-drop-fields">
             <TextField
-              label="Extension Cord Label"
+              label={`${getCordName(selectedLine)} Label`}
               value={selectedLine.label || ''}
               onChange={(value) => onLineChange(selectedLine.id, { label: value })}
             />
@@ -351,12 +373,16 @@ export function RightPanel({
                 return (
                   <div className="coordinate-readout">
                     Connected to:{' '}
-                    {sourceLine ? `Extension Cord ${getLineLabel(sourceLine, sourceIndex)} endpoint` : 'extension cord endpoint'}
+                    {sourceLine ? `${getCordName(sourceLine)} ${getLineLabel(sourceLine, sourceIndex)} endpoint` : `${getCordName(selectedLine)} endpoint`}
                   </div>
                 )
               }
               return <div className="coordinate-readout">Connected to: -</div>
             })()}
+            {getCordType(selectedLine) === 'ethernet' && <div className="coordinate-readout">Length: {(() => {
+              const length = lineLengthFt(selectedLine, planner.markers, planner.lines)
+              return length === null ? '-' : `${formatFeet(length)} ft`
+            })()}</div>}
             <div className="coordinate-readout">Endpoint: {lineLocation(selectedLine)}</div>
             <label className="field-group">
               <span className="field-label">Notes</span>
@@ -368,11 +394,11 @@ export function RightPanel({
             </label>
             <button type="button" className="danger-button" onClick={() => onLineDelete(selectedLine.id)}>
               <Trash2 size={16} />
-              Delete extension cord
+              Delete {getCordName(selectedLine).toLowerCase()}
             </button>
           </div>
         ) : (
-          <p className="panel-note">Please select a drop or extension cord on the grid to edit its details.</p>
+          <p className="panel-note">Please select a marker or cord on the grid to edit its details.</p>
         )}
       </PanelSection>
 

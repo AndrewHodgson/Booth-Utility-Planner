@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   type MarkerType,
   collectLineSubtree,
+  canStartCordFromMarker,
+  getCordType,
+  lineLengthFt,
   getActivePdfCategoryTitles,
   getEdgeDistances,
   getMarkerShapeNumber,
@@ -60,8 +63,8 @@ describe('getActivePdfCategoryTitles', () => {
   })
 
   it('includes WiFi page only when a WiFi marker exists', () => {
-    expect(getActivePdfCategoryTitles([marker('m1', 'wifi')], [])).toContain('WiFi')
-    expect(getActivePdfCategoryTitles([marker('m1', '120v')], [])).not.toContain('WiFi')
+    expect(getActivePdfCategoryTitles([marker('m1', 'wifi')], [])).toContain('Internet')
+    expect(getActivePdfCategoryTitles([marker('m1', '120v')], [])).not.toContain('Internet')
   })
 
   it('includes Hanging Sign page only when a hanging sign exists', () => {
@@ -102,7 +105,7 @@ describe('getActivePdfCategoryTitles', () => {
     ]
     expect(getActivePdfCategoryTitles(markers, [])).toEqual([
       'Electrical + Extension Cords',
-      'WiFi',
+      'Internet',
       'Hanging Sign',
       'Custom Marker',
     ])
@@ -294,5 +297,39 @@ describe('getEdgeDistances', () => {
     expect(result.horizontalDistance).toBe(0)
     expect(result.verticalSide).toBe('back')
     expect(result.verticalDistance).toBe(0)
+  })
+})
+
+
+describe('Ethernet Cords', () => {
+  it('restricts each cord tool to its utility', () => {
+    expect(canStartCordFromMarker('ethernet', 'wifi')).toBe(true)
+    expect(canStartCordFromMarker('extension', 'wifi')).toBe(false)
+    for (const type of ['120v', '208v_single_phase', '208v_three_phase', '480v_three_phase'] as const) {
+      expect(canStartCordFromMarker('extension', type)).toBe(true)
+      expect(canStartCordFromMarker('ethernet', type)).toBe(false)
+    }
+    expect(canStartCordFromMarker('ethernet', 'custom_drop')).toBe(false)
+    expect(canStartCordFromMarker('extension', 'hanging_sign')).toBe(false)
+    expect(getCordType({})).toBe('extension')
+  })
+
+  it('assigns Ethernet to Internet pages and Extension Cords to Electrical pages', () => {
+    const ethernet = { id: 'network', cordType: 'ethernet' as const }
+    expect(getActivePdfCategoryTitles([], [ethernet])).toEqual(['Internet'])
+    expect(getActivePdfCategoryTitles([marker('internet', 'wifi')], [ethernet, { id: 'power' }]))
+      .toEqual(['Electrical + Extension Cords', 'Internet'])
+  })
+
+  it('updates root and chained lengths when endpoints move and cascades deletion', () => {
+    const markers = [{ id: 'internet', type: 'wifi' as const, label: 'W1', x: 0, y: 0 }]
+    const root = { id: 'root', cordType: 'ethernet' as const, fromMarkerId: 'internet', toX: 3, toY: 4 }
+    const child = { id: 'child', cordType: 'ethernet' as const, fromLineId: 'root', toX: 6, toY: 8 }
+    expect(lineLengthFt(root, markers, [root, child])).toBe(5)
+    expect(lineLengthFt(child, markers, [root, child])).toBe(5)
+    const moved = { ...root, toX: 0, toY: 8 }
+    expect(lineLengthFt(moved, markers, [moved, child])).toBe(8)
+    expect(lineLengthFt(child, markers, [moved, child])).toBe(6)
+    expect(collectLineSubtree([root, child], ['root'])).toEqual(new Set(['root', 'child']))
   })
 })

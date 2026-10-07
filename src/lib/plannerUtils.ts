@@ -77,6 +77,7 @@ export type UtilityMarker = {
   x: number
   y: number
   amps?: AmpValue
+  internetType?: 'WiFi' | 'Hardline'
   speed?: string
   is24Hour?: boolean
   hangingSignHeight?: string
@@ -84,7 +85,10 @@ export type UtilityMarker = {
   notes?: string
 }
 
+export type CordType = 'extension' | 'ethernet'
+
 export type UtilityLine = {
+  cordType?: CordType // absent in legacy plans means Extension Cord
   id: string
   fromMarkerId?: string   // set when line starts from a marker/drop
   fromLineId?: string     // set when line starts from another line's endpoint
@@ -98,7 +102,7 @@ export type UtilityLine = {
 // The full UtilityMarker / UtilityLine types are structurally compatible,
 // but keeping narrower parameter types lets tests pass minimal fixtures.
 interface MarkerLike { id: string; type: MarkerType }
-interface LineLike { id: string; fromMarkerId?: string; fromLineId?: string }
+interface LineLike { cordType?: CordType; id: string; fromMarkerId?: string; fromLineId?: string }
 
 // ---------------------------------------------------------------------------
 // Marker metadata
@@ -113,7 +117,7 @@ export const markerOptions: Array<{
   { type: '208v_single_phase', label: '208 Volt Single Phase', short: '208 1P' },
   { type: '208v_three_phase', label: '208 Volt Three Phase', short: '208 3P' },
   { type: '480v_three_phase', label: '480 Volt Three Phase', short: '480 3P' },
-  { type: 'wifi', label: 'WiFi', short: 'WiFi' },
+  { type: 'wifi', label: 'Internet', short: 'Internet' },
   { type: 'hanging_sign', label: 'Hanging Sign', short: 'Sign' },
   { type: 'custom_drop', label: 'Custom Marker', short: 'Custom' },
 ]
@@ -123,7 +127,7 @@ export const markerColors: Record<MarkerType, string> = {
   '208v_single_phase': '#7c3aed',
   '208v_three_phase': '#f97316',
   '480v_three_phase': '#be123c',
-  wifi: '#047857',
+  wifi: '#2563eb',
   hanging_sign: '#0891b2',
   custom_drop: '#52525b',
 }
@@ -147,6 +151,18 @@ export function markerDisplay(type: MarkerType) {
 // ---------------------------------------------------------------------------
 // Line / extension cord helpers
 // ---------------------------------------------------------------------------
+
+export function getCordType(line: { cordType?: CordType }): CordType {
+  return line.cordType === 'ethernet' ? 'ethernet' : 'extension'
+}
+
+export function getCordName(line: { cordType?: CordType }): string {
+  return getCordType(line) === 'ethernet' ? 'Ethernet Cord' : 'Extension Cord'
+}
+
+export function canStartCordFromMarker(cordType: CordType, type: MarkerType): boolean {
+  return cordType === 'ethernet' ? type === 'wifi' : isElectrical(type)
+}
 
 // Returns which booth edge is nearest to (x, y) and the distance to it.
 // Used by both the canvas measurement guides and the PDF grid dashed lines so
@@ -270,10 +286,10 @@ export function getActivePdfCategoryTitles(
   lines: LineLike[],
 ): string[] {
   const titles: string[] = []
-  if (markers.some((m) => isElectrical(m.type)) || lines.length > 0) {
+  if (markers.some((m) => isElectrical(m.type)) || lines.some((line) => getCordType(line) === 'extension')) {
     titles.push('Electrical + Extension Cords')
   }
-  if (markers.some((m) => m.type === 'wifi')) titles.push('WiFi')
+  if (markers.some((m) => m.type === 'wifi') || lines.some((line) => getCordType(line) === 'ethernet')) titles.push('Internet')
   if (markers.some((m) => m.type === 'hanging_sign')) titles.push('Hanging Sign')
   if (markers.some((m) => m.type === 'custom_drop')) titles.push('Custom Marker')
   return titles
