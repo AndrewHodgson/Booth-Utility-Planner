@@ -132,6 +132,18 @@ export const markerColors: Record<MarkerType, string> = {
   custom_drop: '#52525b',
 }
 
+// Placed-marker colors depend on saved settings. Keep the base palette above
+// unchanged for toolbar/panel icons and cords.
+export function getMarkerColor(marker: Pick<UtilityMarker, 'type' | 'amps' | 'internetType'>): string {
+  if (marker.type === '120v' && getValidAmp(marker.type, marker.amps) === '10A') {
+    return '#15803d'
+  }
+  if (marker.type === 'wifi') {
+    return '#db2777'
+  }
+  return markerColors[marker.type]
+}
+
 // ---------------------------------------------------------------------------
 // Pure formatting helpers
 // ---------------------------------------------------------------------------

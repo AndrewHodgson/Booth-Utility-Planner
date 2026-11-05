@@ -9,7 +9,33 @@ import {
   getEdgeDistances,
   getMarkerShapeNumber,
   migrateMarkerType,
+  getMarkerColor,
+  markerColors,
 } from './plannerUtils'
+
+describe('getMarkerColor', () => {
+  it('recomputes the 120V color as amperage changes in either direction', () => {
+    const marker = { type: '120v' as const, amps: '10A' as const }
+    expect(getMarkerColor(marker)).toBe('#15803d')
+    expect(getMarkerColor({ ...marker, amps: '20A' })).toBe('#2563eb')
+    expect(getMarkerColor(marker)).toBe('#15803d')
+  })
+
+  it('uses the same pink for WiFi, Hardline, and legacy Internet defaults', () => {
+    expect(getMarkerColor({ type: 'wifi', internetType: 'WiFi' })).toBe('#db2777')
+    expect(getMarkerColor({ type: 'wifi' })).toBe('#db2777')
+    expect(getMarkerColor({ type: 'wifi', internetType: 'Hardline' })).toBe('#db2777')
+    expect(getMarkerColor({ type: '120v' })).toBe('#15803d')
+  })
+
+  it('preserves the base palette and all other utility colors', () => {
+    for (const type of ['208v_single_phase', '208v_three_phase', '480v_three_phase', 'hanging_sign', 'custom_drop'] as const) {
+      expect(getMarkerColor({ type })).toBe(markerColors[type])
+    }
+    expect(markerColors['120v']).toBe('#2563eb')
+    expect(markerColors.wifi).toBe('#2563eb')
+  })
+})
 
 // ---------------------------------------------------------------------------
 // Helpers to build minimal test fixtures

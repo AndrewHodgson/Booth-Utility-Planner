@@ -21,6 +21,7 @@ import {
   clamp,
   isElectrical,
   markerColors,
+  getMarkerColor,
   formatFeet,
   getLineLabel,
   getLineStartCoords,
@@ -482,7 +483,7 @@ function App() {
       transform: `translate(-50%, -50%) translate(${Math.cos(angle) * offset}px, ${
         Math.sin(angle) * offset
       }px)`,
-      backgroundColor: markerColors[marker.type],
+      backgroundColor: getMarkerColor(marker),
       zIndex: selectedMarkerId === marker.id ? 40 : 20 + index,
     }
   }

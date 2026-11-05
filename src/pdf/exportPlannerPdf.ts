@@ -9,6 +9,8 @@ import {
   isElectrical,
   markerOptions,
   markerColors,
+  getMarkerColor,
+  getValidAmp,
   markerDisplay,
   formatFeet,
   formatAmps,
@@ -438,7 +440,7 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
     // The booth y-axis is flipped in PDF space: front (y=0) maps to the grid bottom.
     const horizontalEdgeX = horizontalSide === 'left' ? grid.x : grid.x + grid.width
     const verticalEdgeY = verticalSide === 'front' ? grid.y + grid.height : grid.y
-    const [r, g, b] = hexToRgb(markerColors[marker.type])
+    const [r, g, b] = hexToRgb(getMarkerColor(marker))
 
     doc.setDrawColor(r, g, b)
     doc.setLineWidth(0.9)
@@ -461,7 +463,7 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
       x: grid.x + (marker.x / booth.width) * grid.width,
       y: grid.y + ((booth.depth - marker.y) / booth.depth) * grid.height,
     }
-    const [r, g, b] = hexToRgb(markerColors[marker.type])
+    const [r, g, b] = hexToRgb(getMarkerColor(marker))
     doc.setFillColor(r, g, b)
     doc.setDrawColor(255, 255, 255)
     doc.setLineWidth(1)
@@ -520,12 +522,22 @@ function drawLegend(
   let cursorX = x
   let cursorY = y + PDF_LEGEND_ROW_GAP
   const legendItems = [
-    ...presentTypes.map((option) => ({
-      type: option.type,
-      label: option.label,
-      color: markerColors[option.type],
-      kind: 'marker' as const,
-    })),
+    ...presentTypes.flatMap((option) => {
+      const variants = new Map<string, { type: MarkerType; label: string; color: string; kind: 'marker' }>()
+      for (const marker of markers.filter((marker) => marker.type === option.type)) {
+        const color = getMarkerColor(marker)
+        const detail = marker.type === '120v'
+          ? formatAmps(getValidAmp(marker.type, marker.amps))
+          : marker.type === 'wifi' ? marker.internetType || 'WiFi' : ''
+        variants.set(detail || color, {
+          type: option.type,
+          label: detail ? `${option.label} / ${detail}` : option.label,
+          color,
+          kind: 'marker',
+        })
+      }
+      return [...variants.values()]
+    }),
     ...(options.includeLines
       ? [{
           key: 'line',

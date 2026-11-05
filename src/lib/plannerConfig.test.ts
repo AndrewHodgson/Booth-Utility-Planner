@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultState, parseConfiguration, sanitizePlannerState, serializeConfiguration } from './plannerConfig'
-import { markerOptions } from './plannerUtils'
+import { getMarkerColor, markerOptions } from './plannerUtils'
 
 function completePlan() {
   return sanitizePlannerState({
@@ -25,6 +25,24 @@ function completePlan() {
 }
 
 describe('planner configurations', () => {
+  it('restores derived marker colors from JSON and browser autosave without color fields', () => {
+    const plan = sanitizePlannerState({ markers: [
+      { id: '10', type: '120v', amps: '10A' },
+      { id: '20', type: '120v', amps: '20A' },
+      { id: 'wifi', type: 'wifi', internetType: 'WiFi' },
+      { id: 'hardline', type: 'wifi', internetType: 'Hardline' },
+    ] })
+    const json = serializeConfiguration(plan)
+    expect(json).not.toContain('color')
+    const restored = parseConfiguration(json)
+    const refreshed = sanitizePlannerState(JSON.parse(JSON.stringify(restored)))
+    for (const state of [plan, restored, refreshed]) {
+      expect(state.markers.map(getMarkerColor)).toEqual(['#15803d', '#2563eb', '#db2777', '#db2777'])
+      expect(state.markers.map((marker) => [marker.amps, marker.internetType]))
+        .toEqual([['10A', undefined], ['20A', undefined], [undefined, 'WiFi'], [undefined, 'Hardline']])
+    }
+  })
+
   it('round trips every persisted field, including all item details, chained cords and image', () => {
     const planner = completePlan()
     const before = structuredClone(planner)

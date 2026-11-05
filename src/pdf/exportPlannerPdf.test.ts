@@ -13,6 +13,7 @@ vi.mock('jspdf', async (importOriginal) => {
       const doc = new original.jsPDF({ unit: 'pt', format: 'letter' })
       vi.spyOn(doc, 'addImage').mockReturnValue(doc)
       vi.spyOn(doc, 'save').mockReturnValue(doc)
+      vi.spyOn(doc, 'setFillColor')
       return doc
     }),
   }
@@ -53,6 +54,27 @@ afterEach(() => {
 })
 
 describe('PDF export', () => {
+  it('uses matching variant colors for grid markers and distinct legend entries', async () => {
+    await exportPlannerPdf({ ...planner, markers: [
+      { id: '10', type: '120v', x: 3, y: 3, label: 'E1', amps: '10A' },
+      { id: '20', type: '120v', x: 6, y: 6, label: 'E2', amps: '20A' },
+      { id: 'wifi', type: 'wifi', x: 9, y: 9, label: 'W1', internetType: 'WiFi' },
+      { id: 'hardline', type: 'wifi', x: 12, y: 12, label: 'W2', internetType: 'Hardline' },
+    ] })
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    const fills = vi.mocked(doc.setFillColor).mock.calls
+    // Each color is used by its grid marker and its legend swatch.
+    expect(fills.filter((args) => JSON.stringify(args) === '[21,128,61]')).toHaveLength(2)
+    expect(fills.filter((args) => JSON.stringify(args) === '[219,39,119]')).toHaveLength(4)
+    expect(fills.filter((args) => JSON.stringify(args) === '[37,99,235]')).toHaveLength(2)
+    const pages = doc.internal.pages as unknown as string[][]
+    expect(pages[1].join('\n')).toContain('120 Volt Single Phase / 10AMP')
+    expect(pages[1].join('\n')).toContain('120 Volt Single Phase / 20AMP')
+    expect(pages[2].join('\n')).toContain('Internet / WiFi')
+    expect(pages[2].join('\n')).toContain('Internet / Hardline')
+    expect(doc.getNumberOfPages()).toBe(2)
+  })
+
   it.each([undefined, renderImage])('preserves category pages and saves with image %s', async (image) => {
     await exportPlannerPdf({ ...planner, renderImage: image })
     const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
