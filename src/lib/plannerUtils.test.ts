@@ -10,15 +10,23 @@ import {
   getMarkerShapeNumber,
   migrateMarkerType,
   getMarkerColor,
+  getDefaultAmp,
+  getAmpOptions,
+  getValidAmp,
+  getMarkerName,
+  getMarkerQuantity,
+  isValidQuantity,
+  markerOptions,
+  summarizeServices,
+  type UtilityMarker,
   markerColors,
 } from './plannerUtils'
 
 describe('getMarkerColor', () => {
-  it('recomputes the 120V color as amperage changes in either direction', () => {
-    const marker = { type: '120v' as const, amps: '10A' as const }
-    expect(getMarkerColor(marker)).toBe('#15803d')
-    expect(getMarkerColor({ ...marker, amps: '20A' })).toBe('#2563eb')
-    expect(getMarkerColor(marker)).toBe('#15803d')
+  it('recomputes the 120V color when switching between all three amperages', () => {
+    const ratings = ['10A', '5A', '20A', '5A', '10A'] as const
+    expect(ratings.map((amps) => getMarkerColor({ type: '120v', amps })))
+      .toEqual(['#15803d', '#795400', '#2563eb', '#795400', '#15803d'])
   })
 
   it('uses the same pink for WiFi, Hardline, and legacy Internet defaults', () => {
@@ -34,6 +42,61 @@ describe('getMarkerColor', () => {
     }
     expect(markerColors['120v']).toBe('#2563eb')
     expect(markerColors.wifi).toBe('#2563eb')
+  })
+})
+
+describe('optional 120V / 5A service', () => {
+  it('lists 5A first under 120V while defaulting to 10A', () => {
+    expect(markerOptions.map(({ type }) => type)).not.toContain('120v_5a')
+    expect(getAmpOptions('120v')).toEqual(['5A', '10A', '20A'])
+    expect(getDefaultAmp('120v')).toBe('10A')
+    expect(getValidAmp('120v', undefined)).toBe('10A')
+    expect(getValidAmp('120v', '30A')).toBe('10A')
+    expect(getValidAmp('120v', '5A')).toBe('5A')
+    expect(getAmpOptions('208v_single_phase')).toEqual(['30A', '60A'])
+  })
+
+  it('uses a color distinct from all other placed markers and base colors', () => {
+    const color = getMarkerColor({ type: '120v', amps: '5A' })
+    expect(color).toBe('#795400')
+    for (const { type } of markerOptions) {
+      expect(color).not.toBe(markerColors[type])
+      expect(color).not.toBe(getMarkerColor({ type }))
+    }
+    expect(color).not.toBe(getMarkerColor({ type: '120v', amps: '20A' }))
+  })
+})
+
+describe('placed marker details', () => {
+  it('displays a renamed custom marker and restores the default when the name is cleared', () => {
+    const custom: UtilityMarker = { id: 'custom', label: 'C1', type: 'custom_drop', x: 0, y: 0, notes: 'Keep clear' }
+    expect(getMarkerName({ ...custom, name: ' Registration Desk ' })).toBe('Registration Desk')
+    expect(getMarkerName({ ...custom, name: 'Check-in' })).toBe('Check-in')
+    expect(getMarkerName({ ...custom, name: '  ' })).toBe('Custom Marker')
+    expect(getMarkerName(custom)).toBe('Custom Marker')
+  })
+
+  it.each([undefined, null, '2', 0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    'defaults an invalid or missing quantity (%s) to one', (quantity) => {
+      expect(isValidQuantity(quantity)).toBe(false)
+      expect(getMarkerQuantity({ type: 'wifi', quantity })).toBe(1)
+    },
+  )
+
+  it('totals quantities per service without treating signs or custom markers as service drops', () => {
+    const base = { id: 'drop', label: 'Drop', x: 0, y: 0 }
+    const power: UtilityMarker[] = [
+      { ...base, type: '120v', amps: '20A', quantity: 4 },
+      { ...base, type: '120v', amps: '20A', quantity: 2 },
+      { ...base, type: '120v', amps: '5A' },
+    ]
+    expect(summarizeServices(power)).toEqual({ counts: new Map([['120V / 20A', 6n], ['120V / 5A', 1n]]), total: 7n })
+    expect(summarizeServices([
+      ...power,
+      { ...base, type: 'wifi', internetType: 'Hardline', quantity: 3 },
+      { ...base, type: 'hanging_sign', quantity: 3 },
+      { ...base, type: 'custom_drop', quantity: 3 },
+    ])).toEqual({ counts: new Map([['120V / 20A', 6n], ['120V / 5A', 1n], ['Internet / Hardline', 3n]]), total: 10n })
   })
 })
 

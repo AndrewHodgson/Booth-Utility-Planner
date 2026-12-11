@@ -40,7 +40,7 @@ export type MarkerType =
 
 export type ElectricalMarkerType = Exclude<MarkerType, 'wifi' | 'hanging_sign' | 'custom_drop'>
 
-export type AmpValue = '10A' | '20A' | '30A' | '60A' | '100A' | '200A' | '400A' | ''
+export type AmpValue = '5A' | '10A' | '20A' | '30A' | '60A' | '100A' | '200A' | '400A' | ''
 
 // Placement snap interval in feet (0.5 ft). Shared by grid coordinate rounding,
 // MeasurementGuides threshold, and any other placement logic.
@@ -48,7 +48,7 @@ export const SNAP_FEET = 0.5
 
 // Amp options per electrical drop type. Used by amp helpers and the UI.
 export const ampOptionsByType: Record<ElectricalMarkerType, AmpValue[]> = {
-  '120v': ['10A', '20A'],
+  '120v': ['5A', '10A', '20A'],
   '208v_single_phase': ['30A', '60A'],
   '208v_three_phase': ['20A', '30A', '60A', '100A', '200A', '400A'],
   '480v_three_phase': ['30A', '60A', '100A', '200A', '400A'],
@@ -59,15 +59,12 @@ export function getAmpOptions(type: MarkerType): AmpValue[] {
 }
 
 export function getDefaultAmp(type: MarkerType): AmpValue | undefined {
-  return getAmpOptions(type)[0]
+  return type === '120v' ? '10A' : getAmpOptions(type)[0]
 }
 
 export function getValidAmp(type: MarkerType, amps: unknown): AmpValue | undefined {
   const options = getAmpOptions(type)
-  if (options.length === 0) {
-    return undefined
-  }
-  return options.includes(amps as AmpValue) ? (amps as AmpValue) : options[0]
+  return options.includes(amps as AmpValue) ? (amps as AmpValue) : getDefaultAmp(type)
 }
 
 export type UtilityMarker = {
@@ -82,6 +79,8 @@ export type UtilityMarker = {
   is24Hour?: boolean
   hangingSignHeight?: string
   isRotating?: boolean
+  name?: string
+  quantity?: number
   notes?: string
 }
 
@@ -135,8 +134,10 @@ export const markerColors: Record<MarkerType, string> = {
 // Placed-marker colors depend on saved settings. Keep the base palette above
 // unchanged for toolbar/panel icons and cords.
 export function getMarkerColor(marker: Pick<UtilityMarker, 'type' | 'amps' | 'internetType'>): string {
-  if (marker.type === '120v' && getValidAmp(marker.type, marker.amps) === '10A') {
-    return '#15803d'
+  if (marker.type === '120v') {
+    const amps = getValidAmp(marker.type, marker.amps)
+    if (amps === '5A') return '#795400'
+    if (amps === '10A') return '#15803d'
   }
   if (marker.type === 'wifi') {
     return '#db2777'
@@ -158,6 +159,44 @@ export function formatAmps(amps: string | undefined): string {
 
 export function markerDisplay(type: MarkerType) {
   return markerOptions.find((option) => option.type === type) ?? markerOptions[0]
+}
+
+export function getMarkerName(marker: Pick<UtilityMarker, 'type' | 'name'>): string {
+  return (marker.type === 'custom_drop' && marker.name?.trim()) || markerDisplay(marker.type).label
+}
+
+export function supportsMarkerQuantity(type: MarkerType): boolean {
+  return isElectrical(type) || type === 'wifi'
+}
+
+export function isValidQuantity(quantity: unknown): quantity is number {
+  return typeof quantity === 'number' && Number.isSafeInteger(quantity) && quantity >= 1
+}
+
+export function getMarkerQuantity(marker: { type: MarkerType; quantity?: unknown }): number {
+  return supportsMarkerQuantity(marker.type) && isValidQuantity(marker.quantity) ? marker.quantity : 1
+}
+
+export function getServiceLabel(marker: UtilityMarker): string | undefined {
+  if (!supportsMarkerQuantity(marker.type)) return undefined
+  switch (marker.type) {
+    case '120v': return `120V / ${getValidAmp(marker.type, marker.amps)}`
+    case 'wifi': return `Internet / ${marker.internetType || 'WiFi'}`
+    default: return `${markerDisplay(marker.type).label} / ${getValidAmp(marker.type, marker.amps)}`
+  }
+}
+
+export function summarizeServices(markers: UtilityMarker[]) {
+  const counts = new Map<string, bigint>()
+  let total = 0n
+  for (const marker of markers) {
+    const label = getServiceLabel(marker)
+    if (!label) continue
+    const quantity = BigInt(getMarkerQuantity(marker))
+    counts.set(label, (counts.get(label) ?? 0n) + quantity)
+    total += quantity
+  }
+  return { counts, total }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,22 +350,12 @@ export function getActivePdfCategoryTitles(
 // Persistence / migration
 // ---------------------------------------------------------------------------
 
-const VALID_MARKER_TYPES = new Set<string>([
-  '120v',
-  '208v_single_phase',
-  '208v_three_phase',
-  '480v_three_phase',
-  'wifi',
-  'hanging_sign',
-  'custom_drop',
-])
-
 // Maps legacy saved marker types to current types.
 // Returns null if the result is not a recognised MarkerType.
 export function migrateMarkerType(legacyType: string): MarkerType | null {
   const mapped =
-    legacyType === 'main_drop' ? '120v'
+    legacyType === 'main_drop' || legacyType === '120v_5a' ? '120v'
     : legacyType === 'custom_marker' ? 'custom_drop'
     : legacyType
-  return VALID_MARKER_TYPES.has(mapped) ? (mapped as MarkerType) : null
+  return markerOptions.find(({ type }) => type === mapped)?.type ?? null
 }

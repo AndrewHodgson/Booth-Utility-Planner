@@ -9,13 +9,17 @@ import {
   BOOTH_TYPES,
   FLOORING_OPTIONS,
   markerOptions,
-  markerDisplay,
   formatAmps,
   formatFeet,
   getEdgeDistances,
   getMarkerShapeNumber,
   getValidAmp,
   getAmpOptions,
+  getMarkerName,
+  getMarkerQuantity,
+  getServiceLabel,
+  summarizeServices,
+  supportsMarkerQuantity,
   getLineLabel,
   getCordName,
   getCordType,
@@ -26,7 +30,8 @@ import {
 } from '../lib/plannerUtils'
 import type { BoothDetails, PlannerState } from '../App'
 import { TextField } from './TextField'
-import { NumberField, PanelSection } from './PanelFields'
+import { NumberField, PanelSection, QuantityField } from './PanelFields'
+import { MarkerTypeIcon } from './MarkerTypeIcon'
 
 const sourceOneLogoPath = '/SourceOne-Logo-RGB.svg'
 
@@ -42,6 +47,8 @@ export function RightPanel({
   onToggleSection,
   onBoothChange,
   onToolChange,
+  onMarkerSelect,
+  onMarkerDuplicate,
   onMarkerChange,
   onMarkerDelete,
   onLineChange,
@@ -66,6 +73,8 @@ export function RightPanel({
   onToggleSection: (sectionId: string) => void
   onBoothChange: (booth: BoothDetails) => void
   onToolChange: (tool: MarkerType) => void
+  onMarkerSelect: (id: string) => void
+  onMarkerDuplicate: (id: string) => void
   onMarkerChange: (id: string, patch: Partial<UtilityMarker>) => void
   onMarkerDelete: (id: string) => void
   onLineChange: (id: string, patch: Partial<UtilityLine>) => void
@@ -81,6 +90,7 @@ export function RightPanel({
 }) {
   const configurationInputRef = useRef<HTMLInputElement>(null)
   const booth = planner.booth
+  const services = summarizeServices(planner.markers)
 
   function setBoothField(field: keyof BoothDetails, value: string | number) {
     onBoothChange({ ...booth, [field]: value })
@@ -218,7 +228,7 @@ export function RightPanel({
         {selectedMarker ? (
           <div className="selected-drop-fields">
             <div className="coordinate-readout">
-              {markerDisplay(selectedMarker.type).label}
+              {getMarkerName(selectedMarker)}
             </div>
             {selectedMarker.type !== 'hanging_sign' && selectedMarker.type !== 'custom_drop' && (
               <label className="field-group">
@@ -332,6 +342,20 @@ export function RightPanel({
                 </label>
               </>
             )}
+            {selectedMarker.type === 'custom_drop' && (
+              <TextField
+                label="Marker Name"
+                value={selectedMarker.name || ''}
+                onChange={(name) => onMarkerChange(selectedMarker.id, { name: name || undefined })}
+              />
+            )}
+            {supportsMarkerQuantity(selectedMarker.type) && (
+              <QuantityField
+                key={selectedMarker.id}
+                value={getMarkerQuantity(selectedMarker)}
+                onChange={(quantity) => onMarkerChange(selectedMarker.id, { quantity })}
+              />
+            )}
             <label className="field-group">
               <span className="field-label">Notes</span>
               <textarea
@@ -340,6 +364,9 @@ export function RightPanel({
                 onChange={(event) => onMarkerChange(selectedMarker.id, { notes: event.target.value })}
               />
             </label>
+            <button type="button" className="secondary-button" onClick={() => onMarkerDuplicate(selectedMarker.id)}>
+              Duplicate marker
+            </button>
             <button type="button" className="danger-button" onClick={() => onMarkerDelete(selectedMarker.id)}>
               <Trash2 size={16} />
               Delete marker
@@ -359,7 +386,7 @@ export function RightPanel({
                   return <div className="coordinate-readout">Connected to: source removed</div>
                 }
                 const number = getMarkerShapeNumber(sourceMarker, planner.markers)
-                const typeLabel = markerDisplay(sourceMarker.type).label
+                const typeLabel = getMarkerName(sourceMarker)
                 return (
                   <div className="coordinate-readout">
                     Connected to: {number ? `Marker ${number} - ` : ''}
@@ -399,6 +426,37 @@ export function RightPanel({
           </div>
         ) : (
           <p className="panel-note">Please select a marker or cord on the grid to edit its details.</p>
+        )}
+      </PanelSection>
+
+      <PanelSection
+        id="utility-summary"
+        title="Utility Summary"
+        isOpen={openSectionId === 'utility-summary'}
+        onToggle={onToggleSection}
+      >
+        <dl className="utility-totals">
+          {[...services.counts].map(([label, count]) => (
+            <div key={label}><dt>{label}</dt><dd>{count.toString()}</dd></div>
+          ))}
+          <div><dt>Total utility services</dt><dd>{services.total.toString()}</dd></div>
+        </dl>
+        {planner.markers.length > 0 && (
+          <ul className="utility-list" aria-label="Placed markers">
+            {planner.markers.map((marker) => {
+              const quantity = getMarkerQuantity(marker)
+              const number = getMarkerShapeNumber(marker, planner.markers)
+              return (
+                <li key={marker.id}>
+                  <button type="button" className="secondary-button full-width" onClick={() => onMarkerSelect(marker.id)}>
+                    <MarkerTypeIcon type={marker.type} number={number} />
+                    <span>{getServiceLabel(marker) ?? getMarkerName(marker)}</span>
+                    {quantity > 1 && <span>{'\u00d7'}{quantity}</span>}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
         )}
       </PanelSection>
 

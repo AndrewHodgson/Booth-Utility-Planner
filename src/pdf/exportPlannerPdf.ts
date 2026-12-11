@@ -10,8 +10,11 @@ import {
   markerOptions,
   markerColors,
   getMarkerColor,
+  getMarkerName,
+  getMarkerQuantity,
   getValidAmp,
-  markerDisplay,
+  summarizeServices,
+  supportsMarkerQuantity,
   formatFeet,
   formatAmps,
   getLineLabel,
@@ -86,7 +89,7 @@ function markerLocation(marker: UtilityMarker) {
 
 function markerValue(marker: UtilityMarker) {
   if (isElectrical(marker.type)) {
-    return formatAmps(marker.amps)
+    return formatAmps(getValidAmp(marker.type, marker.amps))
   }
   if (marker.type === 'wifi') {
     return marker.speed || '-'
@@ -472,6 +475,20 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7.2)
     doc.text(getPdfMarkerId(markers, marker), point.x, point.y + 2.5, { align: 'center' })
+    const quantity = getMarkerQuantity(marker)
+    if (quantity > 1) {
+      const badge = `\u00d7${quantity}`
+      doc.setFontSize(7.5)
+      const badgeWidth = doc.getTextWidth(badge) + 8
+      const badgeX = marker.x <= booth.width / 2 ? point.x + 9 : point.x - badgeWidth - 9
+      const badgeY = marker.y >= booth.depth / 2 ? point.y + 2 : point.y - 12
+      doc.setFillColor(255, 255, 255)
+      doc.setDrawColor(55, 65, 81)
+      doc.setLineWidth(0.5)
+      doc.roundedRect(badgeX, badgeY, badgeWidth, 10, 3, 3, 'FD')
+      doc.setTextColor(17, 24, 39)
+      doc.text(badge, badgeX + badgeWidth / 2, badgeY + 7.4, { align: 'center' })
+    }
   })
 
   drawPdfSideLabels(doc, booth, grid)
@@ -548,9 +565,10 @@ function drawLegend(
       : []),
   ]
 
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7.5)
   legendItems.forEach((item) => {
     const iconWidth = item.kind === 'line' ? PDF_LEGEND_ICON_SIZE + 3 : PDF_LEGEND_ICON_SIZE
-    const labelX = cursorX + iconWidth + PDF_LEGEND_ICON_LABEL_GAP
     const itemWidth = iconWidth + PDF_LEGEND_ICON_LABEL_GAP + doc.getTextWidth(item.label)
     if (cursorX > x && cursorX + itemWidth > maxX) {
       cursorX = x
@@ -567,10 +585,8 @@ function drawLegend(
     } else {
       drawPdfMarkerShape(doc, item.type, cursorX + PDF_LEGEND_ICON_SIZE / 2, cursorY - 3, PDF_LEGEND_ICON_SIZE, 'F')
     }
-    doc.setFont('helvetica', 'normal')
     doc.setTextColor(55, 65, 81)
-    doc.setFontSize(7.5)
-    doc.text(item.label, labelX, cursorY)
+    doc.text(item.label, cursorX + iconWidth + PDF_LEGEND_ICON_LABEL_GAP, cursorY)
     cursorX += itemWidth + PDF_LEGEND_ITEM_GAP
   })
 
@@ -578,8 +594,9 @@ function drawLegend(
 }
 
 function drawPdfTable(doc: jsPDF, columns: PdfTableColumn[], rows: string[][], startY: number) {
-  const pageHeight = doc.internal.pageSize.getHeight()
+  const bottom = doc.internal.pageSize.getHeight() - PDF_TABLE_BOTTOM_PADDING
   const tableWidth = columns.reduce((sum, column) => sum + column.width, 0)
+  const maxRowLines = Math.floor((bottom - PDF_MARGIN - PDF_TABLE_HEADER_HEIGHT - 6) / PDF_TABLE_LINE_HEIGHT)
   let y = startY
 
   function drawHeader() {
@@ -598,16 +615,9 @@ function drawPdfTable(doc: jsPDF, columns: PdfTableColumn[], rows: string[][], s
 
   drawHeader()
 
-  rows.forEach((cells, index) => {
-    const cellLines = cells.map((cell, cellIndex) =>
-      doc.splitTextToSize(cell, columns[cellIndex].width - 8),
-    )
-    const rowHeight = Math.max(
-      PDF_TABLE_ROW_MIN_HEIGHT,
-      Math.max(...cellLines.map((lines) => lines.length)) * PDF_TABLE_LINE_HEIGHT + 6,
-    )
-
-    if (y + rowHeight > pageHeight - PDF_TABLE_BOTTOM_PADDING) {
+  function drawRow(cellLines: string[][], index: number, lineCount: number) {
+    const rowHeight = Math.max(PDF_TABLE_ROW_MIN_HEIGHT, lineCount * PDF_TABLE_LINE_HEIGHT + 6)
+    if (y + rowHeight > bottom) {
       doc.addPage()
       y = PDF_MARGIN
       drawHeader()
@@ -622,10 +632,27 @@ function drawPdfTable(doc: jsPDF, columns: PdfTableColumn[], rows: string[][], s
     doc.setTextColor(31, 41, 55)
     let x = PDF_MARGIN
     cellLines.forEach((lines, cellIndex) => {
-      doc.text(lines, x + 4, y + 10)
+      if (lines.length > 0) doc.text(lines, x + 4, y + 10)
       x += columns[cellIndex].width
     })
     y += rowHeight
+  }
+
+  rows.forEach((cells, index) => {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(6.8)
+    const cellLines: string[][] = cells.map((cell, cellIndex) =>
+      doc.splitTextToSize(cell, columns[cellIndex].width - 8),
+    )
+    const lineCount = Math.max(...cellLines.map((lines) => lines.length))
+    let offset = 0
+    while (offset < lineCount) {
+      const linesOnPage = Math.floor((bottom - y - 6) / PDF_TABLE_LINE_HEIGHT)
+      const availableLines = lineCount > maxRowLines && linesOnPage >= 2 ? linesOnPage : maxRowLines
+      const end = Math.min(offset + availableLines, lineCount)
+      drawRow(cellLines.map((lines) => lines.slice(offset, end)), index, end - offset)
+      offset = end
+    }
   })
 
   return y
@@ -641,14 +668,16 @@ function drawDropTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
     { label: 'Type', width: 112 },
     { label: 'Location', width: 116 },
     { label: 'Details', width: 64 },
+    { label: 'Quantity', width: 48 },
     { label: 'Option', width: 48 },
-    { label: 'Notes', width: 172 },
+    { label: 'Notes', width: 124 },
   ]
   const rows = planner.markers.map((marker) => [
     getPdfMarkerId(planner.markers, marker),
-    markerDisplay(marker.type).label,
+    getMarkerName(marker),
     markerLocation(marker),
     markerValue(marker),
+    String(getMarkerQuantity(marker)),
     markerFlag(marker),
     marker.notes?.trim() || '-',
   ])
@@ -675,8 +704,8 @@ function drawLineTable(doc: jsPDF, planner: PdfPlannerView, startY: number, incl
         // Number against the markers shown on this PDF page (e.g. the electrical
         // list), so the table reference matches the number drawn on the grid.
         const pageIndex = planner.markers.findIndex((m) => m.id === fromMarker.id)
-        connectedId = pageIndex >= 0 ? `Marker ${pageIndex + 1}` : markerDisplay(fromMarker.type).label
-        connectedType = markerDisplay(fromMarker.type).label
+        connectedId = pageIndex >= 0 ? `Marker ${pageIndex + 1}` : getMarkerName(fromMarker)
+        connectedType = getMarkerName(fromMarker)
       }
     } else if (line.fromLineId) {
       const fromLine = lineLookup.find((l) => l.id === line.fromLineId)
@@ -703,13 +732,15 @@ function drawWifiTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
     { label: 'Internet Type', width: 80 },
     { label: 'Location', width: 148 },
     { label: 'Speed', width: 90 },
-    { label: 'Notes', width: 190 },
+    { label: 'Quantity', width: 48 },
+    { label: 'Notes', width: 142 },
   ]
   const rows = planner.markers.map((marker) => [
     getPdfMarkerId(planner.markers, marker),
     marker.internetType || 'WiFi',
     markerLocation(marker),
     marker.speed || '-',
+    String(getMarkerQuantity(marker)),
     marker.notes?.trim() || '-',
   ])
   return drawPdfTable(doc, columns, rows, startY)
@@ -736,11 +767,13 @@ function drawHangingSignTable(doc: jsPDF, planner: PdfPlannerView, startY: numbe
 function drawCustomMarkerTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
   const columns = [
     { label: 'ID', width: 32 },
-    { label: 'Location', width: 188 },
-    { label: 'Notes', width: 320 },
+    { label: 'Marker Name', width: 146 },
+    { label: 'Location', width: 148 },
+    { label: 'Notes', width: 214 },
   ]
   const rows = planner.markers.map((marker) => [
     getPdfMarkerId(planner.markers, marker),
+    getMarkerName(marker),
     markerLocation(marker),
     marker.notes?.trim() || '-',
   ])
@@ -907,6 +940,7 @@ async function drawPdfCategoryPage(
   planner: PlannerState,
   category: PdfCategory,
   logoImage: { dataUrl: string; width: number; height: number } | null,
+  projectServiceTotal?: bigint,
 ) {
   drawPdfPageHeader(doc, planner, logoImage)
   doc.setTextColor(33, 70, 112)
@@ -929,7 +963,20 @@ async function drawPdfCategoryPage(
     ethernet: category.title === 'Internet',
   })
   y += 8
-  category.drawDetails(doc, pagePlanner, y)
+  y = category.drawDetails(doc, pagePlanner, y)
+  const { counts } = summarizeServices(category.markers)
+  if (counts.size === 0) return
+
+  y += 16
+  const pageHeight = doc.internal.pageSize.getHeight()
+  if (y + 8 + PDF_TABLE_HEADER_HEIGHT + PDF_TABLE_ROW_MIN_HEIGHT > pageHeight - PDF_TABLE_BOTTOM_PADDING) {
+    doc.addPage()
+    y = PDF_MARGIN
+  }
+  drawPdfSectionTitle(doc, 'Utility Summary', y)
+  const rows = [...counts].map(([label, count]) => [label, count.toString()])
+  if (projectServiceTotal !== undefined) rows.push(['Total utility services (project)', projectServiceTotal.toString()])
+  drawPdfTable(doc, [{ label: 'Service', width: 456 }, { label: 'Quantity', width: 84 }], rows, y + 8)
 }
 
 // ---------------------------------------------------------------------------
@@ -951,11 +998,13 @@ export async function exportPlannerPdf(planner: PlannerState) {
     throw new PdfExportError('logo', 'SourceOne logo decoding/rasterizing', error)
   }
 
+  const firstServicePage = categories.findIndex(({ markers }) => markers.some(({ type }) => supportsMarkerQuantity(type)))
+  const { total } = summarizeServices(planner.markers)
   for (const [index, category] of categories.entries()) {
     if (index > 0) {
       doc.addPage()
     }
-    await drawPdfCategoryPage(doc, planner, category, logoImage)
+    await drawPdfCategoryPage(doc, planner, category, logoImage, index === firstServicePage ? total : undefined)
   }
   drawPdfFooter(doc)
 

@@ -14,6 +14,7 @@ vi.mock('jspdf', async (importOriginal) => {
       vi.spyOn(doc, 'addImage').mockReturnValue(doc)
       vi.spyOn(doc, 'save').mockReturnValue(doc)
       vi.spyOn(doc, 'setFillColor')
+      vi.spyOn(doc, 'text')
       return doc
     }),
   }
@@ -54,6 +55,44 @@ afterEach(() => {
 })
 
 describe('PDF export', () => {
+  it('draws 5A markers and service quantities, and exports custom names and notes separately', async () => {
+    await exportPlannerPdf({ ...planner, markers: [
+      { id: '5a', type: '120v', amps: '5A', x: 20, y: 20, label: 'E1', quantity: 4 },
+      { id: '20a', type: '120v', amps: '20A', x: 3, y: 3, label: 'E2' },
+      { id: 'wifi', type: 'wifi', x: 6, y: 6, label: 'W1', internetType: 'Hardline', quantity: 2 },
+      { id: 'desk', type: 'custom_drop', x: 9, y: 9, label: 'C1', name: 'Registration Desk', notes: 'Confirm final location' },
+      { id: 'fallback', type: 'custom_drop', x: 12, y: 12, label: 'C2' },
+    ] })
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    const pages = doc.internal.pages as unknown as string[][]
+    const fills = vi.mocked(doc.setFillColor).mock.calls
+    const calls = vi.mocked(doc.text).mock.calls
+    expect(fills.filter((args) => JSON.stringify(args) === '[121,84,0]')).toHaveLength(2)
+    expect(pages[1].join('\n')).toContain('120 Volt Single Phase / 5AMP')
+    const fiveAmpSummaryRow = calls.find(([label]) => Array.isArray(label) && label[0] === '120V / 5A')!
+    expect(calls).toContainEqual([['4'], expect.any(Number), fiveAmpSummaryRow[2]])
+    expect(calls.filter(([label]) => typeof label === 'string' && label.startsWith('\u00d7')).map(([label]) => label))
+      .toEqual(['\u00d74', '\u00d72'])
+    expect(pages[1].join('\n')).toContain('Total utility services')
+    const totalRow = calls.find(([label]) => Array.isArray(label) && label[0] === 'Total utility services (project)')!
+    expect(calls).toContainEqual([['7'], expect.any(Number), totalRow[2]])
+    expect(pages[2].join('\n')).toContain('Internet / Hardline')
+    const custom = pages[3].join('\n')
+    for (const label of ['Marker Name', 'Notes', 'Registration Desk', 'Confirm final location', 'Custom Marker']) {
+      expect(custom).toContain(label)
+    }
+  })
+
+  it('continues an unusually long custom name on additional pages', async () => {
+    await exportPlannerPdf({ ...planner, markers: [
+      { id: 'desk', type: 'custom_drop', x: 10, y: 10, label: 'C1', name: `${'Registration Desk '.repeat(270)}EndOfName` },
+    ] })
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    expect(doc.getNumberOfPages()).toBeGreaterThan(2)
+    const pages = doc.internal.pages as unknown as string[][]
+    expect(pages.at(-1)!.join('\n')).toContain('EndOfName')
+  })
+
   it('uses matching variant colors for grid markers and distinct legend entries', async () => {
     await exportPlannerPdf({ ...planner, markers: [
       { id: '10', type: '120v', x: 3, y: 3, label: 'E1', amps: '10A' },

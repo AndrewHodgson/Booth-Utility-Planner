@@ -248,6 +248,22 @@
   font-weight: 900;
 }
 
+.marker-custom_drop .marker-label {
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.marker-quantity {
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #111827;
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+
 .marker-amps {
   font-size: 9px;
   font-weight: 850;
@@ -701,7 +717,7 @@
   right: 16px;
   z-index: 20;
   width: 340px;
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 108px);
   overflow-y: auto;
   border: 1px solid rgba(255, 255, 255, 0.7);
   border-radius: 10px;
@@ -903,6 +919,50 @@ textarea {
   color: #334155;
   font-size: 12px;
   font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.quantity-input::-webkit-inner-spin-button {
+  opacity: 1;
+}
+
+.utility-totals,
+.utility-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.utility-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.utility-totals > div:last-child {
+  border-top: 1px solid #dfe5ed;
+  padding-top: 6px;
+  font-weight: 800;
+}
+
+.utility-totals dd {
+  margin: 0;
+}
+
+.utility-list {
+  list-style: none;
+  padding: 0;
+}
+
+.utility-list .secondary-button {
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.utility-list svg {
+  flex-shrink: 0;
 }
 
 .toggle-row {

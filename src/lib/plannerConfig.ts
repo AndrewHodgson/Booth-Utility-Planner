@@ -2,6 +2,7 @@ import {
   type MarkerType, type UtilityMarker, type UtilityLine, type BoothType, type FlooringValue,
   BOOTH_TYPES, FLOORING_OPTIONS, DEFAULT_FLOORING, clamp, isElectrical,
   markerOptions, migrateMarkerType, getValidAmp, getCordType, canStartCordFromMarker,
+  collectLineSubtree, getMarkerQuantity,
 } from './plannerUtils'
 
 const DEFAULT_TOOL: MarkerType = '120v'
@@ -92,6 +93,38 @@ export const defaultState: PlannerState = {
   hasCompletedSetup: false,
 }
 
+export function getMarkerLabel(type: MarkerType, markers: UtilityMarker[]): string {
+  const prefix = type === 'wifi' ? 'W' : type === 'hanging_sign' ? 'S' : type === 'custom_drop' ? 'C' : 'E'
+  const count = markers.filter((marker) => isElectrical(type) ? isElectrical(marker.type) : marker.type === type).length
+  return `${prefix}${count + 1}`
+}
+
+export function duplicateMarker(planner: PlannerState, id: string, copyId: string): PlannerState {
+  const marker = planner.markers.find((candidate) => candidate.id === id)
+  if (!marker) return planner
+  const copy = {
+    ...marker,
+    id: copyId,
+    label: getMarkerLabel(marker.type, planner.markers),
+    quantity: getMarkerQuantity(marker),
+    x: marker.x + 1 <= planner.booth.width ? marker.x + 1 : Math.max(0, marker.x - 1),
+  }
+  return { ...planner, markers: [...planner.markers, copy] }
+}
+
+export function getMarkerCordIds(lines: UtilityLine[], markerId: string): Set<string> {
+  return collectLineSubtree(lines, lines.filter((line) => line.fromMarkerId === markerId).map((line) => line.id))
+}
+
+export function removeMarker(planner: PlannerState, id: string): PlannerState {
+  const removedLineIds = getMarkerCordIds(planner.lines, id)
+  return {
+    ...planner,
+    markers: planner.markers.filter((marker) => marker.id !== id),
+    lines: planner.lines.filter((line) => !removedLineIds.has(line.id)),
+  }
+}
+
 function sanitizeRenderImage(renderImage: unknown): RenderImage | undefined {
   if (!renderImage || typeof renderImage !== 'object') {
     return undefined
@@ -157,7 +190,7 @@ export function sanitizePlannerState(value: unknown): PlannerState {
       id, type, label: text(marker.label),
       x: clamp(Number(marker.x) || 0, 0, booth.width),
       y: clamp(Number(marker.y) || 0, 0, booth.depth),
-      amps: getValidAmp(type, marker.amps),
+      amps: marker.type === '120v_5a' ? '5A' : getValidAmp(type, marker.amps),
       internetType: type === 'wifi' ? (marker.internetType === 'Hardline' ? 'Hardline' : 'WiFi') : undefined,
       speed: type === 'wifi' ? text(marker.speed, 'Standard') || 'Standard' : undefined,
       is24Hour: isElectrical(type) ? Boolean(marker.is24Hour) : false,
@@ -165,6 +198,8 @@ export function sanitizePlannerState(value: unknown): PlannerState {
         ? (typeof marker.hangingSignHeight === 'number' ? String(marker.hangingSignHeight) : text(marker.hangingSignHeight))
         : undefined,
       isRotating: type === 'hanging_sign' ? Boolean(marker.isRotating) : false,
+      name: type === 'custom_drop' ? text(marker.name) || undefined : undefined,
+      quantity: getMarkerQuantity({ type, quantity: marker.quantity }),
       notes: text(marker.notes),
     })
   }
@@ -203,8 +238,7 @@ export function sanitizePlannerState(value: unknown): PlannerState {
   } while (added)
   return {
     booth, markers, lines: candidates.filter((line) => connected.has(line.id)),
-    selectedTool: markerOptions.some((option) => option.type === value.selectedTool)
-      ? value.selectedTool as MarkerType : DEFAULT_TOOL,
+    selectedTool: markerOptions.find(({ type }) => type === value.selectedTool)?.type ?? DEFAULT_TOOL,
     renderImage: sanitizeRenderImage(value.renderImage),
     hasCompletedSetup: Boolean(value.hasCompletedSetup),
   }

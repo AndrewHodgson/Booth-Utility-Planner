@@ -137,7 +137,7 @@ Amp options are type-specific.
 
 | Drop type | Valid amps | Default |
 |---|---|---|
-| 120 Volt Single Phase | 10 AMP, 20 AMP | 10 AMP |
+| 120 Volt Single Phase | 5 AMP, 10 AMP, 20 AMP | 10 AMP |
 | 208 Volt Single Phase | 30 AMP, 60 AMP | 30 AMP |
 | 208 Volt Three Phase | 20 AMP, 30 AMP, 60 AMP, 100 AMP, 200 AMP, 400 AMP | 20 AMP |
 | 480 Volt Three Phase | 30 AMP, 60 AMP, 100 AMP, 200 AMP, 400 AMP | 30 AMP |
@@ -387,6 +387,7 @@ type MarkerType =
   | 'custom_drop'
 
 type AmpValue =
+  | '5A'
   | '10A'
   | '20A'
   | '30A'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { defaultState, parseConfiguration, sanitizePlannerState, serializeConfiguration } from './plannerConfig'
-import { getMarkerColor, markerOptions } from './plannerUtils'
+import { defaultState, duplicateMarker, parseConfiguration, removeMarker, sanitizePlannerState, serializeConfiguration } from './plannerConfig'
+import { getMarkerColor, getMarkerName, markerOptions, summarizeServices } from './plannerUtils'
 
 function completePlan() {
   return sanitizePlannerState({
@@ -79,7 +79,51 @@ describe('planner configurations', () => {
     expect(migrated.booth.flooring).toBe('Flooring Ordered')
     expect(migrated.booth.sideLabels).toEqual({ front: 'Aisle', back: '', left: '', right: '' })
     expect(migrated.markers[0]).toMatchObject({ type: '120v', amps: '10A', notes: '', is24Hour: false })
+    expect(migrated.markers.map(({ quantity }) => quantity)).toEqual([1, 1])
     expect(migrated.markers[1].type).toBe('custom_drop')
+    expect(getMarkerName(migrated.markers[1])).toBe('Custom Marker')
+  })
+
+  it('migrates standalone 5A markers and retains their data through save and reload', () => {
+    const legacy = {
+      selectedTool: '120v_5a',
+      markers: [
+        { id: 'power', type: '120v_5a', x: 5, y: 8, quantity: 4, notes: 'At junction box', is24Hour: true },
+        { id: 'desk', type: 'custom_drop', name: 'Registration Desk', notes: 'Confirm final location', quantity: 9 },
+        { id: 'internet', type: 'wifi', quantity: 2.5, name: 'ignored' },
+        { id: 'fixed-power', type: '120v_5a', amps: '20A' },
+      ],
+      lines: [{ id: 'cord', fromMarkerId: 'power', toX: 6, toY: 9 }],
+    }
+    const restored = parseConfiguration(JSON.stringify({ version: 1, app: 'booth-utility-planner', planner: legacy }))
+    expect(restored.selectedTool).toBe(defaultState.selectedTool)
+    expect(restored.markers[0]).toMatchObject({ id: 'power', type: '120v', amps: '5A', quantity: 4, x: 5, y: 8, notes: 'At junction box', is24Hour: true })
+    expect(restored.markers[1]).toMatchObject({ name: 'Registration Desk', notes: 'Confirm final location', quantity: 1 })
+    expect(restored.markers[2]).toMatchObject({ quantity: 1, name: undefined })
+    expect(restored.markers[3]).toMatchObject({ type: '120v', amps: '5A' })
+    expect(restored.lines).toMatchObject(legacy.lines)
+    expect(sanitizePlannerState(legacy)).toEqual(restored)
+    const saved = serializeConfiguration(restored)
+    expect(saved).not.toContain('120v_5a')
+    expect(parseConfiguration(saved)).toEqual(restored)
+  })
+
+  it('preserves quantity and marker details when duplicating and removes the full quantity on deletion', () => {
+    const plan = sanitizePlannerState({
+      markers: [
+        { id: 'power', type: '120v', x: 20, y: 5, amps: '20A', is24Hour: true, quantity: 4, notes: 'At junction box' },
+        { id: 'internet', type: 'wifi', quantity: 2 },
+      ],
+      lines: [{ id: 'cord', fromMarkerId: 'power' }, { id: 'branch', fromLineId: 'cord' }],
+    })
+    const duplicated = duplicateMarker(plan, 'power', 'copy')
+    expect(duplicated.markers[2]).toEqual({ ...plan.markers[0], id: 'copy', label: 'E2', x: 19 })
+    expect(duplicated.lines).toEqual(plan.lines)
+    expect(summarizeServices(duplicated.markers).total).toBe(10n)
+    const deleted = removeMarker(duplicated, 'power')
+    expect(deleted.markers.map(({ id }) => id)).toEqual(['internet', 'copy'])
+    expect(deleted.lines).toEqual([])
+    expect(summarizeServices(deleted.markers).total).toBe(6n)
   })
 
   it('sanitizes malformed nested data and clamps locations to safe booth dimensions', () => {

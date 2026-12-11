@@ -29,8 +29,13 @@ import {
   collectLineSubtree,
   SNAP_FEET,
   getDefaultAmp,
+  getMarkerName,
+  getMarkerQuantity,
 } from './lib/plannerUtils'
-import { defaultState, sanitizePlannerState, parseConfiguration, serializeConfiguration } from './lib/plannerConfig'
+import {
+  defaultState, sanitizePlannerState, parseConfiguration, serializeConfiguration,
+  getMarkerLabel, duplicateMarker, getMarkerCordIds, removeMarker,
+} from './lib/plannerConfig'
 import type { BoothDetails, PlannerState } from './lib/plannerConfig'
 export type { BoothDetails, PlannerState } from './lib/plannerConfig'
 import { exportPlannerPdf } from './pdf/exportPlannerPdf'
@@ -126,26 +131,8 @@ function getRenderOutputSize(booth: BoothDetails) {
   }
 }
 
-function getMarkerLabel(type: MarkerType, markers: UtilityMarker[]) {
-  if (type === 'wifi') {
-    const count = markers.filter((marker) => marker.type === 'wifi').length + 1
-    return `W${count}`
-  }
-  if (type === 'hanging_sign') {
-    const count = markers.filter((marker) => marker.type === 'hanging_sign').length + 1
-    return `S${count}`
-  }
-  if (type === 'custom_drop') {
-    const count = markers.filter((marker) => marker.type === 'custom_drop').length + 1
-    return `C${count}`
-  }
-
-  const count = markers.filter((marker) => isElectrical(marker.type)).length + 1
-  return `E${count}`
-}
-
-function getGridMarkerDisplayLabel(type: MarkerType) {
-  switch (type) {
+function getGridMarkerDisplayLabel(marker: UtilityMarker) {
+  switch (marker.type) {
     case '120v':
       return '120 V 1P'
     case '208v_single_phase':
@@ -159,7 +146,7 @@ function getGridMarkerDisplayLabel(type: MarkerType) {
     case 'hanging_sign':
       return 'Hanging'
     case 'custom_drop':
-      return 'Custom'
+      return marker.name?.trim() || 'Custom'
   }
 }
 
@@ -376,21 +363,25 @@ function App() {
   const deleteMarker = useCallback((id: string) => {
     // Compute the removed cord subtree from the rendered state so selection
     // cleanup matches what setPlanner removes below.
-    const directLineIds = planner.lines.filter((l) => l.fromMarkerId === id).map((l) => l.id)
-    const removedLineIds = collectLineSubtree(planner.lines, directLineIds)
-    setPlanner((current) => {
-      const currentDirect = current.lines.filter((l) => l.fromMarkerId === id).map((l) => l.id)
-      const currentRemoved = collectLineSubtree(current.lines, currentDirect)
-      return {
-        ...current,
-        markers: current.markers.filter((marker) => marker.id !== id),
-        lines: current.lines.filter((line) => !currentRemoved.has(line.id)),
-      }
-    })
+    const removedLineIds = getMarkerCordIds(planner.lines, id)
+    setPlanner((current) => removeMarker(current, id))
     setSelectedMarkerId((current) => (current === id ? null : current))
     setSelectedLineId((current) => (current && removedLineIds.has(current) ? null : current))
     setAmpPromptMarkerId((current) => (current === id ? null : current))
   }, [planner.lines])
+
+  function selectMarker(id: string) {
+    setSelectedMarkerId(id)
+    setSelectedLineId(null)
+    setAmpPromptMarkerId(null)
+    setOpenPanelSectionId('selected-item')
+  }
+
+  function duplicateSelectedMarker(id: string) {
+    const copyId = crypto.randomUUID()
+    setPlanner((current) => duplicateMarker(current, id, copyId))
+    selectMarker(copyId)
+  }
 
   const deleteLine = useCallback((id: string) => {
     const removedLineIds = collectLineSubtree(planner.lines, [id])
@@ -425,14 +416,13 @@ function App() {
       is24Hour: false,
       hangingSignHeight: planner.selectedTool === 'hanging_sign' ? '' : undefined,
       isRotating: false,
+      quantity: 1,
       notes: '',
     }
 
     setPlanner((current) => ({ ...current, markers: [...current.markers, nextMarker] }))
-    setSelectedMarkerId(nextMarker.id)
-    setSelectedLineId(null)
-    setOpenPanelSectionId('selected-item')
-    setAmpPromptMarkerId(isElectrical(nextMarker.type) ? nextMarker.id : null)
+    selectMarker(nextMarker.id)
+    if (isElectrical(nextMarker.type)) setAmpPromptMarkerId(nextMarker.id)
   }
 
   function completeLine(clientX: number, clientY: number) {
@@ -905,6 +895,7 @@ function App() {
                     selectedMarkerId === marker.id ? 'is-selected' : ''
                   }`}
                   style={markerPosition(marker, index)}
+                  title={marker.type === 'custom_drop' ? getMarkerName(marker) : undefined}
                   onPointerDown={(event) => {
                     event.stopPropagation()
                     if (isPanMode) {
@@ -921,10 +912,7 @@ function App() {
                       setOpenPanelSectionId('selected-item')
                       return
                     }
-                    setSelectedMarkerId(marker.id)
-                    setSelectedLineId(null)
-                    setOpenPanelSectionId('selected-item')
-                    setAmpPromptMarkerId(null)
+                    selectMarker(marker.id)
                     setDraggingId(marker.id)
                   }}
                 >
@@ -934,7 +922,7 @@ function App() {
                     number={getMarkerShapeNumber(marker, planner.markers)}
                   />
                   <span className="marker-copy">
-                    <span className="marker-label">{getGridMarkerDisplayLabel(marker.type)}</span>
+                    <span className="marker-label">{getGridMarkerDisplayLabel(marker)}</span>
                     {isElectrical(marker.type) && marker.amps && (
                       <span className="marker-amps">{marker.amps.replace(/A$/, 'AMP')}</span>
                     )}
@@ -948,6 +936,9 @@ function App() {
                       <span className="marker-amps">{marker.hangingSignHeight}</span>
                     )}
                   </span>
+                  {getMarkerQuantity(marker) > 1 && (
+                    <span className="marker-quantity">{'\u00d7'}{getMarkerQuantity(marker)}</span>
+                  )}
                 </button>
             ))}
             {isLineMode && (
@@ -1065,6 +1056,8 @@ function App() {
         }
         onBoothChange={setBooth}
         onToolChange={(selectedTool) => setPlanner((current) => ({ ...current, selectedTool }))}
+        onMarkerSelect={selectMarker}
+        onMarkerDuplicate={duplicateSelectedMarker}
         onMarkerChange={(id, patch) => updateMarker(id, patch)}
         onMarkerDelete={deleteMarker}
         onLineChange={(id, patch) => updateLine(id, patch)}
