@@ -25,6 +25,56 @@ function completePlan() {
 }
 
 describe('planner configurations', () => {
+  it('defaults and persists extension cord accessories without affecting connections or service totals', () => {
+    const plan = sanitizePlannerState({ markers: [
+      { id: 'power', type: '120v', quantity: 2 },
+      { id: 'internet', type: 'wifi' },
+    ], lines: [
+      { id: 'legacy', fromMarkerId: 'power' },
+      { id: 'checked', cordType: 'extension', fromLineId: 'legacy', addPowerStrip: true, notes: 'At counter' },
+      { id: 'ethernet', cordType: 'ethernet', fromMarkerId: 'internet', addPowerStrip: true },
+    ] })
+    const restored = parseConfiguration(serializeConfiguration(plan))
+    expect(restored.lines.map(({ id, addPowerStrip }) => [id, addPowerStrip]))
+      .toEqual([['legacy', false], ['checked', true], ['ethernet', undefined]])
+    expect(restored.lines[1]).toMatchObject({ fromLineId: 'legacy', notes: 'At counter' })
+    expect(summarizeServices(restored.markers).total).toBe(3n)
+  })
+
+  it('preserves independent custom marker colors across duplication and configuration round trips', () => {
+    const plan = sanitizePlannerState({ markers: [
+      { id: 'legacy', type: 'custom_marker' },
+      { id: 'gold', type: 'custom_drop', name: 'Check-in', notes: 'Leave space', customColor: 'gold' },
+      { id: 'mint', type: 'custom_drop', customColor: 'mint' },
+      { id: 'invalid', type: 'custom_drop', customColor: '#ff0000' },
+      { id: 'electrical', type: '120v', amps: '5A', customColor: 'lilac' },
+    ] })
+    const restored = parseConfiguration(serializeConfiguration(duplicateMarker(plan, 'gold', 'copy')))
+    expect(restored.markers.map(({ customColor }) => customColor)).toEqual(['slate', 'gold', 'mint', 'slate', undefined, 'gold'])
+    expect(restored.markers.map(getMarkerColor)).toEqual(['#52525b', '#eac426', '#70ddb5', '#52525b', '#795400', '#eac426'])
+    expect(restored.markers.at(-1)).toMatchObject({ name: 'Check-in', notes: 'Leave space' })
+  })
+
+  it('preserves per-marker power requests and counts only enabled sign power', () => {
+    const plan = sanitizePlannerState({ markers: [
+      { id: 'drop', type: '120v', amps: '10A', quantity: 2, addPowerStrip: true },
+      { id: 'sign', type: 'hanging_sign', hangingSignPower: { required: true, type: '120v', amps: '10A', quantity: 3, notes: 'Overhead feed' } },
+      { id: 'legacy-drop', type: '208v_single_phase' },
+      { id: 'legacy-sign', type: 'hanging_sign' },
+      { id: 'invalid', type: 'hanging_sign', hangingSignPower: { required: false, type: 'wifi', amps: '400A', quantity: 1.5 } },
+    ] })
+    expect(plan.markers[2].addPowerStrip).toBe(false)
+    expect(plan.markers[3].hangingSignPower).toMatchObject({ required: false, quantity: 1 })
+    expect(plan.markers[4].hangingSignPower).toEqual({ required: false, type: '120v', amps: '10A', quantity: 1, notes: '' })
+    const copied = duplicateMarker(duplicateMarker(plan, 'drop', 'drop-copy'), 'sign', 'sign-copy')
+    const restored = parseConfiguration(serializeConfiguration(copied))
+    expect(restored.markers[5].addPowerStrip).toBe(true)
+    expect(restored.markers[6].hangingSignPower).toEqual(plan.markers[1].hangingSignPower)
+    expect(summarizeServices(restored.markers).counts.get('120V / 10A')).toBe(10n)
+    const removed = removeMarker(restored, 'sign-copy')
+    expect(summarizeServices(removed.markers).counts.get('120V / 10A')).toBe(7n)
+  })
+
   it('restores derived marker colors from JSON and browser autosave without color fields', () => {
     const plan = sanitizePlannerState({ markers: [
       { id: '10', type: '120v', amps: '10A' },

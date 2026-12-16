@@ -11,7 +11,7 @@ export function RenderCropModal({
   onCancel,
 }: {
   cropRequest: RenderCropRequest
-  onApply: (dataUrl: string) => void
+  onApply: (dataUrl: string, wasCropped: boolean) => void
   onCancel: () => void
 }) {
   const [crop, setCrop] = useState({ x: 0, y: 0 })
@@ -40,9 +40,12 @@ export function RenderCropModal({
         rotation,
       )
 
-      onApply(dataUrl)
+      const { x, y, width, height } = croppedAreaPixels
+      const wasCropped = rotation !== 0 || x !== 0 || y !== 0 ||
+        width !== cropRequest.width || height !== cropRequest.height
+      onApply(dataUrl, wasCropped)
     } catch {
-      setError('Unable to crop that image. Please try a different file.')
+      setError('Unable to prepare that image. Please try a different file.')
     } finally {
       setIsApplying(false)
     }
@@ -58,14 +61,14 @@ export function RenderCropModal({
       >
         <div className="modal-heading crop-modal-heading">
           <p className="eyebrow">Booth Image Upload</p>
-          <h1 id="crop-modal-title">Crop background image</h1>
+          <h1 id="crop-modal-title">Crop and rotate background image</h1>
           <p>
-            Reposition and zoom your image to fit the current {cropRequest.boothWidth} ft x{' '}
-            {cropRequest.boothDepth} ft booth grid.
+            The crop fits your {cropRequest.boothWidth} ft x {cropRequest.boothDepth} ft booth grid.
+            Reposition, zoom, or rotate if needed, then choose Use Image.
           </p>
         </div>
 
-        <div className="crop-stage">
+        <div className="crop-stage" inert={isApplying}>
           <Cropper
             image={cropRequest.imageSrc}
             crop={crop}
@@ -74,7 +77,7 @@ export function RenderCropModal({
             aspect={cropRequest.aspect}
             onCropChange={setCrop}
             onZoomChange={setZoom}
-            onCropComplete={(_, nextCroppedAreaPixels) =>
+            onCropAreaChange={(_, nextCroppedAreaPixels) =>
               setCroppedAreaPixels(nextCroppedAreaPixels)
             }
           />
@@ -88,17 +91,19 @@ export function RenderCropModal({
             max="3"
             step="0.01"
             value={zoom}
+            disabled={isApplying}
             onChange={(event) => setZoom(Number(event.target.value))}
           />
         </label>
 
-        {error && <p className="upload-error">{error}</p>}
+        {error && <p className="upload-error" role="alert">{error}</p>}
 
         <div className="modal-actions crop-modal-actions">
           <div className="crop-action-group" aria-label="Image rotation controls">
             <button
               type="button"
               className="secondary-button"
+              disabled={isApplying}
               onClick={() => setRotation((current) => (current + 270) % 360)}
             >
               <RotateCcw size={15} />
@@ -107,6 +112,7 @@ export function RenderCropModal({
             <button
               type="button"
               className="secondary-button"
+              disabled={isApplying}
               onClick={() => setRotation((current) => (current + 90) % 360)}
             >
               <RotateCw size={15} />
@@ -120,7 +126,7 @@ export function RenderCropModal({
               onClick={applyCrop}
               disabled={isApplying || !croppedAreaPixels}
             >
-              {isApplying ? 'Applying...' : 'Apply Crop'}
+              {isApplying ? 'Applying...' : 'Use Image'}
             </button>
             <button type="button" className="secondary-button" onClick={onCancel}>
               Cancel

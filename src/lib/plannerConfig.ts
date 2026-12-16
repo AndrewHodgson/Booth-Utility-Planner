@@ -1,8 +1,8 @@
 import {
-  type MarkerType, type UtilityMarker, type UtilityLine, type BoothType, type FlooringValue,
+  type MarkerType, type UtilityMarker, type UtilityLine, type BoothType, type FlooringValue, type HangingSignPower,
   BOOTH_TYPES, FLOORING_OPTIONS, DEFAULT_FLOORING, clamp, isElectrical,
   markerOptions, migrateMarkerType, getValidAmp, getCordType, canStartCordFromMarker,
-  collectLineSubtree, getMarkerQuantity,
+  collectLineSubtree, getMarkerQuantity, defaultHangingSignPower, getCustomMarkerSwatch,
 } from './plannerUtils'
 
 const DEFAULT_TOOL: MarkerType = '120v'
@@ -107,6 +107,7 @@ export function duplicateMarker(planner: PlannerState, id: string, copyId: strin
     id: copyId,
     label: getMarkerLabel(marker.type, planner.markers),
     quantity: getMarkerQuantity(marker),
+    ...(marker.hangingSignPower && { hangingSignPower: { ...marker.hangingSignPower } }),
     x: marker.x + 1 <= planner.booth.width ? marker.x + 1 : Math.max(0, marker.x - 1),
   }
   return { ...planner, markers: [...planner.markers, copy] }
@@ -160,6 +161,19 @@ function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
 }
 
+function sanitizeHangingSignPower(value: unknown): HangingSignPower {
+  if (!isRecord(value)) return { ...defaultHangingSignPower }
+  const service = migrateMarkerType(text(value.type))
+  const type = service && isElectrical(service) ? service : defaultHangingSignPower.type
+  return {
+    required: value.required === true,
+    type,
+    amps: getValidAmp(type, value.amps),
+    quantity: getMarkerQuantity({ type, quantity: value.quantity }),
+    notes: text(value.notes),
+  }
+}
+
 // Shared by localStorage restore and uploaded configurations. Only known, safe
 // fields reach React; older plans retain the existing type/flooring migrations.
 export function sanitizePlannerState(value: unknown): PlannerState {
@@ -194,11 +208,14 @@ export function sanitizePlannerState(value: unknown): PlannerState {
       internetType: type === 'wifi' ? (marker.internetType === 'Hardline' ? 'Hardline' : 'WiFi') : undefined,
       speed: type === 'wifi' ? text(marker.speed, 'Standard') || 'Standard' : undefined,
       is24Hour: isElectrical(type) ? Boolean(marker.is24Hour) : false,
+      addPowerStrip: isElectrical(type) ? marker.addPowerStrip === true : undefined,
       hangingSignHeight: type === 'hanging_sign'
         ? (typeof marker.hangingSignHeight === 'number' ? String(marker.hangingSignHeight) : text(marker.hangingSignHeight))
         : undefined,
       isRotating: type === 'hanging_sign' ? Boolean(marker.isRotating) : false,
+      hangingSignPower: type === 'hanging_sign' ? sanitizeHangingSignPower(marker.hangingSignPower) : undefined,
       name: type === 'custom_drop' ? text(marker.name) || undefined : undefined,
+      customColor: type === 'custom_drop' ? getCustomMarkerSwatch(marker.customColor).id : undefined,
       quantity: getMarkerQuantity({ type, quantity: marker.quantity }),
       notes: text(marker.notes),
     })
@@ -210,9 +227,11 @@ export function sanitizePlannerState(value: unknown): PlannerState {
     const id = text(line.id) || crypto.randomUUID()
     if (lineIds.has(id)) continue
     lineIds.add(id)
+    const cordType = line.cordType === 'ethernet' || line.cordType === 'extension' ? line.cordType : undefined
     candidates.push({
       id,
-      ...(line.cordType === 'ethernet' || line.cordType === 'extension' ? { cordType: line.cordType } : {}),
+      ...(cordType ? { cordType } : {}),
+      ...(getCordType({ cordType }) === 'extension' ? { addPowerStrip: line.addPowerStrip === true } : {}),
       ...(line.fromMarkerId ? { fromMarkerId: text(line.fromMarkerId) } : { fromLineId: text(line.fromLineId) }),
       toX: clamp(Number(line.toX) || 0, 0, booth.width),
       toY: clamp(Number(line.toY) || 0, 0, booth.depth),

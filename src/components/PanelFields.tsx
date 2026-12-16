@@ -24,11 +24,11 @@ export function NumberField({
   )
 }
 
-export function QuantityField({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+export function QuantityField({ label = 'Quantity', value, onChange }: { label?: string; value: number; onChange: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
   return (
     <label className="field-group">
-      <span className="field-label">Quantity</span>
+      <span className="field-label">{label}</span>
       <input
         className="quantity-input"
         type="number"

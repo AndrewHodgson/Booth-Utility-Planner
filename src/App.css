@@ -728,30 +728,14 @@
 }
 
 .panel-header {
-  display: grid;
-  gap: 10px;
   margin-bottom: 14px;
 }
 
 .panel-logo {
   display: block;
-  width: 168px;
-  height: 44px;
-  object-fit: contain;
-  object-position: left center;
-}
-
-.panel-title {
-  display: grid;
-  gap: 3px;
-}
-
-.panel-header h2 {
-  color: var(--sourceone-blue);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  width: 156px;
+  max-width: 100%;
+  height: auto;
 }
 
 .help-list {
@@ -872,6 +856,69 @@
 .field-group {
   display: grid;
   gap: 5px;
+}
+
+.marker-color-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.marker-color-field legend {
+  margin-bottom: 5px;
+  padding: 0;
+}
+
+.marker-color-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.marker-color-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: #374151;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.marker-color-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.marker-color-option:has(input:checked) {
+  border-color: var(--sourceone-blue);
+  background: #edf4fa;
+  color: var(--sourceone-blue);
+}
+
+.marker-color-option:has(input:focus-visible) {
+  outline: 2px solid var(--sourceone-blue);
+  outline-offset: 2px;
+}
+
+.marker-color-swatch {
+  flex: 0 0 16px;
+  height: 16px;
+  border: 1px solid #52525b;
+  border-radius: 50%;
+}
+
+.marker-color-check {
+  margin-left: auto;
 }
 
 .field-label {
@@ -1268,6 +1315,10 @@ textarea {
     width: auto;
     max-height: none;
     margin: 0 16px 100px;
+  }
+
+  .panel-logo {
+    width: clamp(130px, 36vw, 160px);
   }
 
   .bottom-toolbar {

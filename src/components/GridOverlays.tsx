@@ -5,6 +5,7 @@ import {
   SNAP_FEET,
   markerColors,
   getMarkerColor,
+  getMarkerInk,
   formatFeet,
   formatAmps,
   getEdgeDistances,
@@ -73,7 +74,7 @@ export function MeasurementGuides({
     verticalSide === 'back' ? topPct / 2 : topPct + (100 - topPct) / 2
 
   const guideStyle = {
-    '--guide-color': getMarkerColor(marker),
+    '--guide-color': getMarkerInk(marker) ?? getMarkerColor(marker),
   } as CSSProperties
 
   const showHorizontal = horizontalDistance > SNAP_FEET

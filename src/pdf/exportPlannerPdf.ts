@@ -10,11 +10,13 @@ import {
   markerOptions,
   markerColors,
   getMarkerColor,
+  getMarkerInk,
+  getCustomMarkerSwatch,
   getMarkerName,
   getMarkerQuantity,
+  getServiceLabel,
   getValidAmp,
   summarizeServices,
-  supportsMarkerQuantity,
   formatFeet,
   formatAmps,
   getLineLabel,
@@ -74,6 +76,7 @@ type PdfCategory = {
   markers: UtilityMarker[]
   lines: UtilityLine[]
   includeLineLegend?: boolean
+  serviceMarkers?: UtilityMarker[]
   drawDetails: (doc: jsPDF, planner: PdfPlannerView, startY: number) => number
 }
 
@@ -105,7 +108,7 @@ function markerValue(marker: UtilityMarker) {
 
 function markerFlag(marker: UtilityMarker) {
   if (isElectrical(marker.type)) {
-    return marker.is24Hour ? '24-hour power' : '-'
+    return [marker.is24Hour ? '24-hour power' : '', marker.addPowerStrip ? 'Power Strip' : ''].filter(Boolean).join('\n') || '-'
   }
   if (marker.type === 'hanging_sign') {
     return marker.isRotating ? 'Rotating' : 'Not rotating'
@@ -443,7 +446,7 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
     // The booth y-axis is flipped in PDF space: front (y=0) maps to the grid bottom.
     const horizontalEdgeX = horizontalSide === 'left' ? grid.x : grid.x + grid.width
     const verticalEdgeY = verticalSide === 'front' ? grid.y + grid.height : grid.y
-    const [r, g, b] = hexToRgb(getMarkerColor(marker))
+    const [r, g, b] = hexToRgb(getMarkerInk(marker) ?? getMarkerColor(marker))
 
     doc.setDrawColor(r, g, b)
     doc.setLineWidth(0.9)
@@ -467,11 +470,12 @@ async function drawPdfGrid(doc: jsPDF, planner: PdfPlannerView, grid: PdfGridLay
       y: grid.y + ((booth.depth - marker.y) / booth.depth) * grid.height,
     }
     const [r, g, b] = hexToRgb(getMarkerColor(marker))
+    const foreground = hexToRgb(getMarkerInk(marker) ?? '#ffffff')
     doc.setFillColor(r, g, b)
-    doc.setDrawColor(255, 255, 255)
+    doc.setDrawColor(...foreground)
     doc.setLineWidth(1)
     drawPdfMarkerShape(doc, marker.type, point.x, point.y, 14, 'FD')
-    doc.setTextColor(255, 255, 255)
+    doc.setTextColor(...foreground)
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7.2)
     doc.text(getPdfMarkerId(markers, marker), point.x, point.y + 2.5, { align: 'center' })
@@ -540,16 +544,18 @@ function drawLegend(
   let cursorY = y + PDF_LEGEND_ROW_GAP
   const legendItems = [
     ...presentTypes.flatMap((option) => {
-      const variants = new Map<string, { type: MarkerType; label: string; color: string; kind: 'marker' }>()
+      const variants = new Map<string, { type: MarkerType; label: string; color: string; outline?: string; kind: 'marker' }>()
       for (const marker of markers.filter((marker) => marker.type === option.type)) {
         const color = getMarkerColor(marker)
+        const swatch = marker.type === 'custom_drop' ? getCustomMarkerSwatch(marker.customColor) : undefined
         const detail = marker.type === '120v'
           ? formatAmps(getValidAmp(marker.type, marker.amps))
-          : marker.type === 'wifi' ? marker.internetType || 'WiFi' : ''
+          : marker.type === 'wifi' ? marker.internetType || 'WiFi' : swatch?.label ?? ''
         variants.set(detail || color, {
           type: option.type,
           label: detail ? `${option.label} / ${detail}` : option.label,
           color,
+          outline: swatch?.ink,
           kind: 'marker',
         })
       }
@@ -583,7 +589,11 @@ function drawLegend(
       doc.line(cursorX, lineY, cursorX + iconWidth, lineY)
       doc.circle(cursorX + iconWidth, lineY, 2.3, 'F')
     } else {
-      drawPdfMarkerShape(doc, item.type, cursorX + PDF_LEGEND_ICON_SIZE / 2, cursorY - 3, PDF_LEGEND_ICON_SIZE, 'F')
+      if (item.outline) {
+        doc.setDrawColor(...hexToRgb(item.outline))
+        doc.setLineWidth(0.6)
+      }
+      drawPdfMarkerShape(doc, item.type, cursorX + PDF_LEGEND_ICON_SIZE / 2, cursorY - 3, PDF_LEGEND_ICON_SIZE, item.outline ? 'FD' : 'F')
     }
     doc.setTextColor(55, 65, 81)
     doc.text(item.label, cursorX + iconWidth + PDF_LEGEND_ICON_LABEL_GAP, cursorY)
@@ -687,13 +697,15 @@ function drawDropTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
 function drawLineTable(doc: jsPDF, planner: PdfPlannerView, startY: number, includeLength = false) {
   const markerLookup = planner.allMarkers ?? planner.markers
   const lineLookup = planner.allLines ?? planner.lines
+  const showAccessory = !includeLength && planner.lines.some((line) => line.addPowerStrip)
   const columns = [
     { label: 'ID', width: 44 },
     { label: 'Connected To', width: 86 },
     { label: 'Connected Type', width: includeLength ? 98 : 122 },
     ...(includeLength ? [{ label: 'Length', width: 48 }] : []),
-    { label: 'End Location', width: 154 },
-    { label: 'Notes', width: includeLength ? 110 : 134 },
+    { label: 'End Location', width: showAccessory ? 138 : 154 },
+    ...(showAccessory ? [{ label: 'Accessory', width: 56 }] : []),
+    { label: 'Notes', width: includeLength ? 110 : showAccessory ? 94 : 134 },
   ]
   const rows = planner.lines.map((line, index) => {
     let connectedId = '-'
@@ -720,6 +732,7 @@ function drawLineTable(doc: jsPDF, planner: PdfPlannerView, startY: number, incl
       connectedType,
       ...(includeLength ? [length === null ? '-' : `${formatFeet(length)} ft`] : []),
       lineLocation(line),
+      ...(showAccessory ? [line.addPowerStrip ? 'Power Strip' : '-'] : []),
       line.notes?.trim() || '-',
     ]
   })
@@ -747,20 +760,30 @@ function drawWifiTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
 }
 
 function drawHangingSignTable(doc: jsPDF, planner: PdfPlannerView, startY: number) {
+  const showPower = planner.markers.some((marker) => marker.hangingSignPower?.required)
   const columns = [
-    { label: 'ID', width: 32 },
-    { label: 'Location', width: 148 },
-    { label: 'Height From Ground', width: 114 },
-    { label: 'Rotating', width: 66 },
-    { label: 'Notes', width: 180 },
+    { label: 'ID', width: showPower ? 24 : 32 },
+    { label: 'Location', width: showPower ? 104 : 148 },
+    { label: 'Height From Ground', width: showPower ? 80 : 114 },
+    { label: 'Rotating', width: showPower ? 40 : 66 },
+    ...(showPower ? [
+      { label: 'Power Service', width: 100 },
+      { label: 'Drops', width: 32 },
+      { label: 'Power Notes', width: 78 },
+    ] : []),
+    { label: 'Notes', width: showPower ? 82 : 180 },
   ]
-  const rows = planner.markers.map((marker) => [
-    getPdfMarkerId(planner.markers, marker),
-    markerLocation(marker),
-    marker.hangingSignHeight?.trim() || '-',
-    marker.isRotating ? 'Yes' : 'No',
-    marker.notes?.trim() || '-',
-  ])
+  const rows = planner.markers.map((marker) => {
+    const power = marker.hangingSignPower?.required ? marker.hangingSignPower : undefined
+    return [
+      getPdfMarkerId(planner.markers, marker),
+      markerLocation(marker),
+      marker.hangingSignHeight?.trim() || '-',
+      marker.isRotating ? 'Yes' : 'No',
+      ...(showPower ? [power ? getServiceLabel(power) ?? '-' : '-', power ? String(power.quantity) : '-', power?.notes.trim() || '-'] : []),
+      marker.notes?.trim() || '-',
+    ]
+  })
   return drawPdfTable(doc, columns, rows, startY)
 }
 
@@ -903,10 +926,12 @@ function getPdfCategories(planner: PlannerState): PdfCategory[] {
   const customMarkers = planner.markers.filter((marker) => marker.type === 'custom_drop')
   const extensionLines = planner.lines.filter((line) => getCordType(line) === 'extension')
   const ethernetLines = planner.lines.filter((line) => getCordType(line) === 'ethernet')
+  const hasElectricalPage = electricalMarkers.length > 0 || extensionLines.length > 0
   const categories: PdfCategory[] = [
     {
       title: 'Electrical + Extension Cords',
       markers: electricalMarkers,
+      serviceMarkers: [...electricalMarkers, ...hangingSignMarkers],
       lines: extensionLines,
       includeLineLegend: extensionLines.length > 0,
       drawDetails: drawElectricalDetails,
@@ -921,6 +946,7 @@ function getPdfCategories(planner: PlannerState): PdfCategory[] {
     {
       title: 'Hanging Sign',
       markers: hangingSignMarkers,
+      serviceMarkers: hasElectricalPage ? [] : hangingSignMarkers,
       lines: [],
       drawDetails: drawMarkerDetails('Hanging Sign Details', drawHangingSignTable),
     },
@@ -940,6 +966,7 @@ async function drawPdfCategoryPage(
   planner: PlannerState,
   category: PdfCategory,
   logoImage: { dataUrl: string; width: number; height: number } | null,
+  counts: ReadonlyMap<string, bigint>,
   projectServiceTotal?: bigint,
 ) {
   drawPdfPageHeader(doc, planner, logoImage)
@@ -964,7 +991,6 @@ async function drawPdfCategoryPage(
   })
   y += 8
   y = category.drawDetails(doc, pagePlanner, y)
-  const { counts } = summarizeServices(category.markers)
   if (counts.size === 0) return
 
   y += 16
@@ -998,13 +1024,14 @@ export async function exportPlannerPdf(planner: PlannerState) {
     throw new PdfExportError('logo', 'SourceOne logo decoding/rasterizing', error)
   }
 
-  const firstServicePage = categories.findIndex(({ markers }) => markers.some(({ type }) => supportsMarkerQuantity(type)))
-  const { total } = summarizeServices(planner.markers)
+  const summaries = categories.map(({ markers, serviceMarkers }) => summarizeServices(serviceMarkers ?? markers))
+  const firstServicePage = summaries.findIndex(({ counts }) => counts.size > 0)
+  const total = summaries.reduce((sum, summary) => sum + summary.total, 0n)
   for (const [index, category] of categories.entries()) {
     if (index > 0) {
       doc.addPage()
     }
-    await drawPdfCategoryPage(doc, planner, category, logoImage, index === firstServicePage ? total : undefined)
+    await drawPdfCategoryPage(doc, planner, category, logoImage, summaries[index].counts, index === firstServicePage ? total : undefined)
   }
   drawPdfFooter(doc)
 

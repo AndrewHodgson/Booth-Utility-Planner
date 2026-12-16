@@ -7,9 +7,7 @@ import { SetupModal } from './components/SetupModal'
 import { RenderCropModal } from './components/RenderCropModal'
 import { GridLineLayer, MeasurementGuides, UtilityLineLayer, AmpPrompt } from './components/GridOverlays'
 import { SideLabel } from './components/SideLabel'
-import {
-  createCroppedImageDataUrl,
-} from './utils/cropImage'
+import { MAX_RENDER_UPLOAD_MB } from './utils/cropImage'
 import './App.css'
 import {
   type MarkerType,
@@ -22,6 +20,8 @@ import {
   isElectrical,
   markerColors,
   getMarkerColor,
+  getMarkerInk,
+  DEFAULT_CUSTOM_MARKER_COLOR,
   formatFeet,
   getLineLabel,
   getLineStartCoords,
@@ -29,6 +29,7 @@ import {
   collectLineSubtree,
   SNAP_FEET,
   getDefaultAmp,
+  defaultHangingSignPower,
   getMarkerName,
   getMarkerQuantity,
 } from './lib/plannerUtils'
@@ -42,6 +43,7 @@ import { exportPlannerPdf } from './pdf/exportPlannerPdf'
 import { getPdfExportErrorMessage } from './pdf/PdfExportError'
 
 export type RenderCropRequest = {
+  id: number
   fileName: string
   imageSrc: string
   width: number
@@ -62,7 +64,7 @@ const LARGE_GRID_CELL_PX = 24
 const GRID_MAX_CELL_PX = 64
 const GRID_MIN_CELL_PX = 5
 const ASPECT_RATIO_TOLERANCE = 0.01
-const MAX_RENDER_UPLOAD_BYTES = 5 * 1024 * 1024
+const MAX_RENDER_UPLOAD_BYTES = MAX_RENDER_UPLOAD_MB * 1024 * 1024
 const DEFAULT_RENDER_OPACITY = 0.32
 const MAX_RENDER_OUTPUT_EDGE = 1800
 
@@ -189,6 +191,7 @@ function App() {
   } | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const gridRef = useRef<HTMLDivElement | null>(null)
+  const renderUploadId = useRef(0)
   const selectedMarker = planner.markers.find((marker) => marker.id === selectedMarkerId)
   const selectedLine = planner.lines.find((line) => line.id === selectedLineId)
   const renderRatioMismatch = planner.renderImage
@@ -328,6 +331,9 @@ function App() {
       width: clamp(Number(booth.width) || 20, 1, 100),
       depth: clamp(Number(booth.depth) || 20, 1, 100),
     }
+    if (nextBooth.width !== planner.booth.width || nextBooth.depth !== planner.booth.depth) {
+      closeRenderCrop()
+    }
     setPlanner((current) => ({
       ...current,
       booth: nextBooth,
@@ -414,8 +420,11 @@ function App() {
       internetType: planner.selectedTool === 'wifi' ? 'WiFi' : undefined,
       speed: planner.selectedTool === 'wifi' ? 'Standard' : undefined,
       is24Hour: false,
+      addPowerStrip: isElectrical(planner.selectedTool) ? false : undefined,
       hangingSignHeight: planner.selectedTool === 'hanging_sign' ? '' : undefined,
       isRotating: false,
+      hangingSignPower: planner.selectedTool === 'hanging_sign' ? { ...defaultHangingSignPower } : undefined,
+      customColor: planner.selectedTool === 'custom_drop' ? DEFAULT_CUSTOM_MARKER_COLOR : undefined,
       quantity: 1,
       notes: '',
     }
@@ -450,6 +459,7 @@ function App() {
       toY: coords.y,
       label: `L${planner.lines.length + 1}`,
       notes: '',
+      ...(cordType === 'extension' ? { addPowerStrip: false } : {}),
     }
     setPlanner((current) => ({ ...current, lines: [...current.lines, nextLine] }))
     setSelectedMarkerId(null)
@@ -466,6 +476,7 @@ function App() {
     const groupIndex = grouped.findIndex((candidate) => candidate.id === marker.id)
     const angle = (Math.PI * 2 * groupIndex) / Math.max(grouped.length, 1)
     const offset = grouped.length > 1 ? 12 : 0
+    const ink = getMarkerInk(marker)
 
     return {
       left: `${(marker.x / planner.booth.width) * 100}%`,
@@ -474,8 +485,15 @@ function App() {
         Math.sin(angle) * offset
       }px)`,
       backgroundColor: getMarkerColor(marker),
+      color: ink,
+      borderColor: ink,
       zIndex: selectedMarkerId === marker.id ? 40 : 20 + index,
     }
+  }
+
+  function closeRenderCrop() {
+    renderUploadId.current += 1
+    setCropRequest(null)
   }
 
   async function handleRenderUpload(file: File | undefined) {
@@ -483,13 +501,15 @@ function App() {
       return
     }
 
+    closeRenderCrop()
+    const id = renderUploadId.current
     if (!isSupportedRenderFile(file)) {
       setUploadError('Please upload a JPG or PNG file.')
       return
     }
 
     if (file.size > MAX_RENDER_UPLOAD_BYTES) {
-      setUploadError('File is too large. JPG and PNG uploads must be 5 MB or smaller.')
+      setUploadError(`File is too large. JPG and PNG uploads must be ${MAX_RENDER_UPLOAD_MB} MB or smaller.`)
       return
     }
 
@@ -498,63 +518,30 @@ function App() {
     try {
       imageDetails = await readImageFile(file)
     } catch {
-      setUploadError('Unable to read that JPG or PNG. Please choose a different file.')
-      return
-    }
-
-    const outputSize = getRenderOutputSize(planner.booth)
-    const requiredRatio = planner.booth.width / planner.booth.depth
-    const imageRatio = imageDetails.width / imageDetails.height
-    const ratioMatches =
-      Math.abs(imageRatio - requiredRatio) / requiredRatio <= ASPECT_RATIO_TOLERANCE
-
-    if (ratioMatches) {
-      try {
-        const dataUrl = await createCroppedImageDataUrl(
-          imageDetails.imageSrc,
-          {
-            x: 0,
-            y: 0,
-            width: imageDetails.width,
-            height: imageDetails.height,
-          },
-          outputSize,
-        )
-        setPlanner((current) => ({
-          ...current,
-          renderImage: {
-            dataUrl,
-            fileName: file.name,
-            opacity: current.renderImage?.opacity ?? DEFAULT_RENDER_OPACITY,
-            width: outputSize.width,
-            height: outputSize.height,
-            wasCropped: false,
-          },
-        }))
-        setUploadError('')
-        setCropRequest(null)
-      } catch {
-        setUploadError('Unable to prepare that image. Please choose a different file.')
+      if (id === renderUploadId.current) {
+        setUploadError('Unable to read that JPG or PNG. Please choose a different file.')
       }
       return
     }
+    if (id !== renderUploadId.current) return
+
+    const outputSize = getRenderOutputSize(planner.booth)
 
     setCropRequest({
+      id,
       fileName: file.name,
-      imageSrc: imageDetails.imageSrc,
-      width: imageDetails.width,
-      height: imageDetails.height,
+      ...imageDetails,
       outputWidth: outputSize.width,
       outputHeight: outputSize.height,
-      aspect: requiredRatio,
+      aspect: planner.booth.width / planner.booth.depth,
       boothWidth: planner.booth.width,
       boothDepth: planner.booth.depth,
     })
     setUploadError('')
   }
 
-  function applyCroppedRender(dataUrl: string) {
-    if (!cropRequest) {
+  function applyCroppedRender(dataUrl: string, wasCropped: boolean) {
+    if (!cropRequest || cropRequest.id !== renderUploadId.current) {
       return
     }
 
@@ -566,17 +553,17 @@ function App() {
         opacity: current.renderImage?.opacity ?? DEFAULT_RENDER_OPACITY,
         width: cropRequest.outputWidth,
         height: cropRequest.outputHeight,
-        wasCropped: true,
+        wasCropped,
       },
     }))
     setUploadError('')
-    setCropRequest(null)
+    closeRenderCrop()
   }
 
   function removeRenderImage() {
     setPlanner((current) => ({ ...current, renderImage: undefined }))
     setUploadError('')
-    setCropRequest(null)
+    closeRenderCrop()
   }
 
   function downloadConfiguration() {
@@ -620,7 +607,7 @@ function App() {
       setIsLineMode(false)
       setZoom(1)
       setPanOffset({ x: 0, y: 0 })
-      setCropRequest(null)
+      closeRenderCrop()
       setUploadError('')
       setExportStatus('')
       setConfigurationStatus({ message: 'Configuration uploaded successfully.', error: false })
@@ -648,7 +635,7 @@ function App() {
     setPanOffset({ x: 0, y: 0 })
     setExportStatus('')
     setUploadError('')
-    setCropRequest(null)
+    closeRenderCrop()
   }
 
   function startPan(event: ReactPointerEvent) {
@@ -1087,9 +1074,10 @@ function App() {
 
       {cropRequest && (
         <RenderCropModal
+          key={cropRequest.id}
           cropRequest={cropRequest}
           onApply={applyCroppedRender}
-          onCancel={() => setCropRequest(null)}
+          onCancel={closeRenderCrop}
         />
       )}
     </main>

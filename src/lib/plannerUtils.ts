@@ -67,6 +67,36 @@ export function getValidAmp(type: MarkerType, amps: unknown): AmpValue | undefin
   return options.includes(amps as AmpValue) ? (amps as AmpValue) : getDefaultAmp(type)
 }
 
+export type HangingSignPower = {
+  required: boolean
+  type: ElectricalMarkerType
+  amps?: AmpValue
+  quantity: number
+  notes: string
+}
+
+export const defaultHangingSignPower: Readonly<HangingSignPower> = {
+  required: false,
+  type: '120v',
+  amps: getDefaultAmp('120v'),
+  quantity: 1,
+  notes: '',
+}
+
+export const customMarkerSwatches = [
+  { id: 'slate', label: 'Slate', hex: '#52525b', ink: undefined },
+  { id: 'gold', label: 'Gold', hex: '#eac426', ink: '#594300' },
+  { id: 'mint', label: 'Mint', hex: '#70ddb5', ink: '#154f3b' },
+  { id: 'lilac', label: 'Lilac', hex: '#d59df0', ink: '#502363' },
+] as const
+
+export type CustomMarkerColor = (typeof customMarkerSwatches)[number]['id']
+export const DEFAULT_CUSTOM_MARKER_COLOR = customMarkerSwatches[0].id
+
+export function getCustomMarkerSwatch(color: unknown) {
+  return customMarkerSwatches.find(({ id }) => id === color) ?? customMarkerSwatches[0]
+}
+
 export type UtilityMarker = {
   id: string
   label: string
@@ -77,9 +107,12 @@ export type UtilityMarker = {
   internetType?: 'WiFi' | 'Hardline'
   speed?: string
   is24Hour?: boolean
+  addPowerStrip?: boolean
   hangingSignHeight?: string
   isRotating?: boolean
+  hangingSignPower?: HangingSignPower
   name?: string
+  customColor?: CustomMarkerColor
   quantity?: number
   notes?: string
 }
@@ -95,6 +128,7 @@ export type UtilityLine = {
   toY: number
   label?: string
   notes?: string
+  addPowerStrip?: boolean
 }
 
 // Structural sub-types used by helpers that only need a subset of fields.
@@ -128,12 +162,13 @@ export const markerColors: Record<MarkerType, string> = {
   '480v_three_phase': '#be123c',
   wifi: '#2563eb',
   hanging_sign: '#0891b2',
-  custom_drop: '#52525b',
+  custom_drop: customMarkerSwatches[0].hex,
 }
 
 // Placed-marker colors depend on saved settings. Keep the base palette above
 // unchanged for toolbar/panel icons and cords.
-export function getMarkerColor(marker: Pick<UtilityMarker, 'type' | 'amps' | 'internetType'>): string {
+export function getMarkerColor(marker: Pick<UtilityMarker, 'type' | 'amps' | 'internetType' | 'customColor'>): string {
+  if (marker.type === 'custom_drop') return getCustomMarkerSwatch(marker.customColor).hex
   if (marker.type === '120v') {
     const amps = getValidAmp(marker.type, marker.amps)
     if (amps === '5A') return '#795400'
@@ -143,6 +178,10 @@ export function getMarkerColor(marker: Pick<UtilityMarker, 'type' | 'amps' | 'in
     return '#db2777'
   }
   return markerColors[marker.type]
+}
+
+export function getMarkerInk(marker: Pick<UtilityMarker, 'type' | 'customColor'>) {
+  return marker.type === 'custom_drop' ? getCustomMarkerSwatch(marker.customColor).ink : undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +216,7 @@ export function getMarkerQuantity(marker: { type: MarkerType; quantity?: unknown
   return supportsMarkerQuantity(marker.type) && isValidQuantity(marker.quantity) ? marker.quantity : 1
 }
 
-export function getServiceLabel(marker: UtilityMarker): string | undefined {
+export function getServiceLabel(marker: Pick<UtilityMarker, 'type' | 'amps' | 'internetType'>): string | undefined {
   if (!supportsMarkerQuantity(marker.type)) return undefined
   switch (marker.type) {
     case '120v': return `120V / ${getValidAmp(marker.type, marker.amps)}`
@@ -190,9 +229,11 @@ export function summarizeServices(markers: UtilityMarker[]) {
   const counts = new Map<string, bigint>()
   let total = 0n
   for (const marker of markers) {
-    const label = getServiceLabel(marker)
+    const power = marker.type === 'hanging_sign' && marker.hangingSignPower?.required ? marker.hangingSignPower : undefined
+    const service = power ?? marker
+    const label = getServiceLabel(service)
     if (!label) continue
-    const quantity = BigInt(getMarkerQuantity(marker))
+    const quantity = BigInt(getMarkerQuantity(service))
     counts.set(label, (counts.get(label) ?? 0n) + quantity)
     total += quantity
   }

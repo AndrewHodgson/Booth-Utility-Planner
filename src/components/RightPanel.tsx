@@ -1,11 +1,13 @@
-import { useRef } from 'react'
-import { Download, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { useId, useRef } from 'react'
+import { Check, Download, RotateCcw, Trash2, Upload } from 'lucide-react'
 import {
   type MarkerType,
   type BoothType,
   type FlooringValue,
   type UtilityMarker,
   type UtilityLine,
+  type HangingSignPower,
+  type CustomMarkerColor,
   BOOTH_TYPES,
   FLOORING_OPTIONS,
   markerOptions,
@@ -15,7 +17,10 @@ import {
   getMarkerShapeNumber,
   getValidAmp,
   getAmpOptions,
+  defaultHangingSignPower,
   getMarkerName,
+  customMarkerSwatches,
+  getCustomMarkerSwatch,
   getMarkerQuantity,
   getServiceLabel,
   summarizeServices,
@@ -32,8 +37,86 @@ import type { BoothDetails, PlannerState } from '../App'
 import { TextField } from './TextField'
 import { NumberField, PanelSection, QuantityField } from './PanelFields'
 import { MarkerTypeIcon } from './MarkerTypeIcon'
+import sourceOneLogo from '../assets/SourceOne-Logo-RGB.svg'
+import { MAX_RENDER_UPLOAD_MB } from '../utils/cropImage'
 
-const sourceOneLogoPath = '/SourceOne-Logo-RGB.svg'
+const powerServices = markerOptions.flatMap(({ type, label }) => isElectrical(type)
+  ? getAmpOptions(type).map((amps) => ({ type, amps, value: `${type}/${amps}`, label: `${label} / ${formatAmps(amps)}` }))
+  : [])
+
+function HangingSignPowerFields({ power, onChange }: {
+  power: HangingSignPower
+  onChange: (power: HangingSignPower) => void
+}) {
+  return (
+    <>
+      <label className="toggle-row">
+        <input
+          type="checkbox"
+          checked={power.required}
+          onChange={(event) => onChange({ ...power, required: event.target.checked })}
+        />
+        <span>Power Required</span>
+      </label>
+      {power.required && (
+        <>
+          <label className="field-group">
+            <span className="field-label">Power Service</span>
+            <select
+              value={`${power.type}/${getValidAmp(power.type, power.amps)}`}
+              onChange={(event) => {
+                const service = powerServices.find(({ value }) => value === event.target.value)
+                if (service) onChange({ ...power, type: service.type, amps: service.amps })
+              }}
+            >
+              {powerServices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <QuantityField label="Power Drop Quantity" value={power.quantity} onChange={(quantity) => onChange({ ...power, quantity })} />
+          <label className="field-group">
+            <span className="field-label">Power Notes</span>
+            <textarea rows={3} value={power.notes} onChange={(event) => onChange({ ...power, notes: event.target.value })} />
+          </label>
+        </>
+      )}
+    </>
+  )
+}
+
+function CustomMarkerColorField({ value, onChange }: {
+  value?: CustomMarkerColor
+  onChange: (value: CustomMarkerColor) => void
+}) {
+  const name = useId()
+  const selectedColor = getCustomMarkerSwatch(value).id
+  return (
+    <fieldset className="field-group marker-color-field">
+      <legend className="field-label">Color</legend>
+      <div className="marker-color-options">
+        {customMarkerSwatches.map(({ id, label, hex }) => (
+          <label className="marker-color-option" key={id}>
+            <input type="radio" name={name} checked={selectedColor === id} onChange={() => onChange(id)} />
+            <span className="marker-color-swatch" style={{ backgroundColor: hex }} aria-hidden="true" />
+            <span>{label}</span>
+            {selectedColor === id && <Check className="marker-color-check" size={15} aria-hidden="true" />}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  )
+}
+
+function PowerStripCheckbox({ checked = false, onChange }: {
+  checked?: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <label className="toggle-row">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>Add Power Strip</span>
+    </label>
+  )
+}
 
 export function RightPanel({
   planner,
@@ -109,10 +192,7 @@ export function RightPanel({
   return (
     <aside className="right-panel">
       <div className="panel-header">
-        <img className="panel-logo" src={sourceOneLogoPath} alt="SourceOne Events" />
-        <div className="panel-title">
-          <h2>Booth Utility Planner</h2>
-        </div>
+        <img className="panel-logo" src={sourceOneLogo} alt="SourceOne Events" />
       </div>
 
       <PanelSection
@@ -243,6 +323,7 @@ export function RightPanel({
                       internetType: type === 'wifi' ? selectedMarker.internetType || 'WiFi' : undefined,
                       speed: type === 'wifi' ? selectedMarker.speed || 'Standard' : undefined,
                       is24Hour: isElectrical(type) ? selectedMarker.is24Hour : false,
+                      addPowerStrip: isElectrical(type) ? selectedMarker.addPowerStrip ?? false : undefined,
                       hangingSignHeight: type === 'hanging_sign' ? selectedMarker.hangingSignHeight || '' : undefined,
                       isRotating: type === 'hanging_sign' ? Boolean(selectedMarker.isRotating) : false,
                     })
@@ -295,6 +376,10 @@ export function RightPanel({
                   />
                   <span>24-hour power</span>
                 </label>
+                <PowerStripCheckbox
+                  checked={selectedMarker.addPowerStrip}
+                  onChange={(addPowerStrip) => onMarkerChange(selectedMarker.id, { addPowerStrip })}
+                />
               </>
             )}
             {selectedMarker.type === 'wifi' && (
@@ -340,14 +425,25 @@ export function RightPanel({
                   />
                   <span>Sign is rotating</span>
                 </label>
+                <HangingSignPowerFields
+                  key={selectedMarker.id}
+                  power={selectedMarker.hangingSignPower ?? defaultHangingSignPower}
+                  onChange={(hangingSignPower) => onMarkerChange(selectedMarker.id, { hangingSignPower })}
+                />
               </>
             )}
             {selectedMarker.type === 'custom_drop' && (
-              <TextField
-                label="Marker Name"
-                value={selectedMarker.name || ''}
-                onChange={(name) => onMarkerChange(selectedMarker.id, { name: name || undefined })}
-              />
+              <>
+                <TextField
+                  label="Marker Name"
+                  value={selectedMarker.name || ''}
+                  onChange={(name) => onMarkerChange(selectedMarker.id, { name: name || undefined })}
+                />
+                <CustomMarkerColorField
+                  value={selectedMarker.customColor}
+                  onChange={(customColor) => onMarkerChange(selectedMarker.id, { customColor })}
+                />
+              </>
             )}
             {supportsMarkerQuantity(selectedMarker.type) && (
               <QuantityField
@@ -411,6 +507,12 @@ export function RightPanel({
               return length === null ? '-' : `${formatFeet(length)} ft`
             })()}</div>}
             <div className="coordinate-readout">Endpoint: {lineLocation(selectedLine)}</div>
+            {getCordType(selectedLine) === 'extension' && (
+              <PowerStripCheckbox
+                checked={selectedLine.addPowerStrip}
+                onChange={(addPowerStrip) => onLineChange(selectedLine.id, { addPowerStrip })}
+              />
+            )}
             <label className="field-group">
               <span className="field-label">Notes</span>
               <textarea
@@ -467,7 +569,7 @@ export function RightPanel({
         onToggle={onToggleSection}
       >
         <p className="panel-note">
-          Upload a top-down booth plan or render. The crop uses the current {booth.width} ft x{' '}
+          Upload a top-down booth plan or render as a JPG or PNG up to {MAX_RENDER_UPLOAD_MB} MB. The crop uses the current {booth.width} ft x{' '}
           {booth.depth} ft booth ratio.
         </p>
         <label className="upload-button">
@@ -511,7 +613,7 @@ export function RightPanel({
             </button>
           </div>
         ) : (
-          <p className="panel-note">JPG or PNG, max 5 MB. No render uploaded.</p>
+          <p className="panel-note">No render uploaded.</p>
         )}
       </PanelSection>
 

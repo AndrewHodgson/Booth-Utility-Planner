@@ -55,6 +55,66 @@ afterEach(() => {
 })
 
 describe('PDF export', () => {
+  it('puts an extension cord power strip on its own detail row and keeps notes separate', async () => {
+    await exportPlannerPdf({ ...planner, lines: [
+      { id: 'checked', cordType: 'extension', fromMarkerId: 'power', toX: 10, toY: 8, label: 'Main', notes: 'At counter', addPowerStrip: true },
+      { id: 'unchecked', cordType: 'extension', fromLineId: 'checked', toX: 13, toY: 13, label: 'Chain', notes: 'Along wall' },
+      { id: 'ethernet', cordType: 'ethernet', fromMarkerId: 'wifi', toX: 14, toY: 12, notes: 'Network', addPowerStrip: true },
+    ] })
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    const calls = vi.mocked(doc.text).mock.calls
+    const cells = (text: string) => calls.filter(([label]) => Array.isArray(label) && label.join(' ') === text)
+    const [accessory] = cells('Power Strip')
+    expect(cells('Power Strip')).toHaveLength(1)
+    expect(accessory[2]).toBe(cells('Main')[0][2])
+    expect(accessory[2]).toBe(cells('At counter')[0][2])
+    expect(accessory[1]).toBeLessThan(cells('At counter')[0][1])
+    expect(accessory[2]).not.toBe(cells('Chain')[0][2])
+  })
+
+  it('draws each custom color in the grid and lists it once in the legend', async () => {
+    await exportPlannerPdf({ ...planner, markers: [planner.markers[0],
+      { id: 'desk', type: 'custom_drop', x: 9, y: 9, label: 'C1', customColor: 'gold', name: 'Registration Desk', notes: 'Confirm final location' },
+      { id: 'desk-copy', type: 'custom_drop', x: 10, y: 10, label: 'C2', customColor: 'gold' },
+      { id: 'lounge', type: 'custom_drop', x: 12, y: 12, label: 'C3', customColor: 'mint' },
+      { id: 'legacy', type: 'custom_drop', x: 4, y: 4, label: 'C4' },
+    ] })
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    const fills = vi.mocked(doc.setFillColor).mock.calls
+    expect(fills.filter((args) => JSON.stringify(args) === '[234,196,38]')).toHaveLength(3)
+    expect(fills.filter((args) => JSON.stringify(args) === '[112,221,181]')).toHaveLength(2)
+    expect(fills.filter((args) => JSON.stringify(args) === '[82,82,91]')).toHaveLength(2)
+    const calls = vi.mocked(doc.text).mock.calls
+    expect(calls.map(([label]) => label).filter((label) => typeof label === 'string' && label.startsWith('Custom Marker / ')))
+      .toEqual(['Custom Marker / Gold', 'Custom Marker / Mint', 'Custom Marker / Slate'])
+  })
+
+  it.each([true, false])('prints sign power once in the service summary with a standalone drop present: %s', async (includeDrop) => {
+    await exportPlannerPdf({ ...planner, markers: [
+      ...(includeDrop ? [{ ...planner.markers[0], is24Hour: true, addPowerStrip: true, quantity: 2 }] : []),
+      { id: 'sign', type: 'hanging_sign', x: 12, y: 12, label: 'S1', notes: 'General sign note',
+        hangingSignPower: { required: true, type: '120v', amps: '10A', quantity: 3, notes: 'Overhead feed' } },
+      { id: 'unpowered', type: 'hanging_sign', x: 16, y: 16, label: 'S2',
+        hangingSignPower: { required: false, type: '120v', amps: '10A', quantity: 9, notes: 'Hidden power note' } },
+    ] })
+    const doc = vi.mocked(jsPDF).mock.results.at(-1)!.value as jsPDF
+    const pages = doc.internal.pages as unknown as string[][]
+    const calls = vi.mocked(doc.text).mock.calls
+    const summaryRows = calls.filter(([label]) => Array.isArray(label) && label[0] === '120V / 10A')
+    // The same service appears in the sign details and in one summary row.
+    expect(summaryRows).toHaveLength(2)
+    const totalRow = calls.find(([label]) => Array.isArray(label) && label[0] === 'Total utility services (project)')!
+    expect(calls).toContainEqual([[includeDrop ? '5' : '3'], expect.any(Number), totalRow[2]])
+    const signPage = pages.at(-1)!.join('\n')
+    for (const label of ['Power Service', 'Power Notes', 'Overhead feed', 'General sign note']) expect(signPage).toContain(label)
+    expect(signPage).not.toContain('Hidden power note')
+    if (includeDrop) {
+      expect(pages[1].join('\n')).toContain('Power Strip')
+      expect(calls.some(([label]) => Array.isArray(label) && label.join(' ') === '24-hour power Power Strip')).toBe(true)
+      expect(signPage).not.toContain('Utility Summary')
+    }
+  })
+
   it('draws 5A markers and service quantities, and exports custom names and notes separately', async () => {
     await exportPlannerPdf({ ...planner, markers: [
       { id: '5a', type: '120v', amps: '5A', x: 20, y: 20, label: 'E1', quantity: 4 },

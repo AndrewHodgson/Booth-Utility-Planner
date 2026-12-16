@@ -1,3 +1,5 @@
+export const MAX_RENDER_UPLOAD_MB = 10
+
 export type CropPixels = {
   x: number
   y: number
@@ -42,38 +44,28 @@ export async function createCroppedImageDataUrl(
   rotation = 0,
 ) {
   const image = await loadImage(imageSrc)
-  const rotatedSize = getRotatedSize(image.width, image.height, rotation)
-  const rotatedCanvas = document.createElement('canvas')
-  const rotatedContext = rotatedCanvas.getContext('2d')
+  const { naturalWidth, naturalHeight } = image
+  const rotatedSize = getRotatedSize(naturalWidth, naturalHeight, rotation)
   const canvas = document.createElement('canvas')
   const context = canvas.getContext('2d')
 
-  if (!rotatedContext || !context) {
+  if (!context || cropPixels.width < 1 || cropPixels.height < 1) {
     throw new Error('Unable to crop image.')
   }
 
-  rotatedCanvas.width = rotatedSize.width
-  rotatedCanvas.height = rotatedSize.height
-  rotatedContext.translate(rotatedSize.width / 2, rotatedSize.height / 2)
-  rotatedContext.rotate(getRadianAngle(rotation))
-  rotatedContext.drawImage(image, -image.width / 2, -image.height / 2)
-
   canvas.width = outputSize.width
   canvas.height = outputSize.height
+  // Crop in the rotated image's coordinates without allocating a full-size second canvas.
+  context.scale(canvas.width / cropPixels.width, canvas.height / cropPixels.height)
+  context.translate(rotatedSize.width / 2 - cropPixels.x, rotatedSize.height / 2 - cropPixels.y)
+  context.rotate(getRadianAngle(rotation))
+  context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2)
 
-  context.drawImage(
-    rotatedCanvas,
-    cropPixels.x,
-    cropPixels.y,
-    cropPixels.width,
-    cropPixels.height,
-    0,
-    0,
-    outputSize.width,
-    outputSize.height,
-  )
-
-  return canvas.toDataURL('image/jpeg', 0.92)
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92)
+  if (dataUrl === 'data:,') {
+    throw new Error('Unable to encode cropped background image.')
+  }
+  return dataUrl
 }
 
 export async function createFadedImageDataUrl(
